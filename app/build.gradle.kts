@@ -86,6 +86,12 @@ tasks.register<JavaExec>("runUnifiedExample") {
     classpath = sourceSets["main"].runtimeClasspath
     standardInput = System.`in`
 }
+tasks.register<JavaExec>("runOursLeague") {
+    mainClass.set("ours.harness.RunLeagueKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
 tasks.register<JavaExec>("runRemotePairEvaluation") {
     // Kotlin entry point above
     mainClass.set("games.planetwars.runners.RunRemotePairEvaluationKt")
