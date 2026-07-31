@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  # Job 1: fast unit/differential tests for our code (ours.* package), no Docker.
+  test:
+    name: Differential tests (ours.*)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: chmod gradlew
+        run: chmod +x ./gradlew
+
+      - name: Run ours.* tests
+        run: ./gradlew test --tests "ours.*" --no-daemon --stacktrace
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: app/build/reports/tests/test
+
+  # Job 2: proves what can't be verified locally (no Docker/Podman on the dev
+  # machine) - that the submission Dockerfile actually builds and that the
+  # served RheaAgent answers the websocket JSON-RMI protocol correctly.
+  #
+  # Uses `docker build`/`docker run` rather than podman: GitHub-hosted
+  # ubuntu-latest runners ship Docker Engine out of the box, and the root
+  # Dockerfile is plain multi-stage OCI syntax with no podman-specific
+  # behaviour, so a docker build/run here is an equivalent proof that
+  # `podman build` + `podman run -d -p <port>:8080` (what the real evaluator
+  # does, per intel.md A.9) will also succeed against the same file.
+  docker-smoke-test:
+    name: Docker build + websocket smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: chmod gradlew
+        run: chmod +x ./gradlew
+
+      - name: Build submission image (root Dockerfile)
+        run: docker build -t planet-wars-agent:ci .
+
+      - name: Run submission container
+        run: |
+          docker run -d --name planet-wars-agent -p 8080:8080 planet-wars-agent:ci
+          docker ps
+
+      - name: Wait for the server to accept TCP connections on 8080
+        run: |
+          for i in $(seq 1 60); do
+            if (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null; then
+              echo "Port 8080 is up after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Server never came up on port 8080"
+          docker logs planet-wars-agent || true
+          exit 1
+
+      # Single short game, generous per-move timeout: CI machines are slow and
+      # a fresh container means a cold JVM, so this is a protocol/wiring smoke
+      # test, not a timing benchmark. See ours/server/SmokeTestClient.kt.
+      - name: Play a smoke-test game against the served agent
+        run: |
+          ./gradlew runSmokeTest --no-daemon --stacktrace --args="8080 2000 500"
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker logs planet-wars-agent || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f planet-wars-agent || true

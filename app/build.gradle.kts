@@ -92,6 +92,12 @@ tasks.register<JavaExec>("runOursLeague") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
 
+tasks.register<JavaExec>("runSparring") {
+    mainClass.set("ours.sparring.RunSparringKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
 tasks.register<JavaExec>("runQuickEval") {
     mainClass.set("ours.RunQuickEvalKt")
     classpath = sourceSets["main"].runtimeClasspath
@@ -108,4 +114,26 @@ tasks.register<JavaExec>("runRemotePairEvaluation") {
     // Support `--args=portA,portB,gpp,timeout` (comes in as a project property)
     val raw = project.findProperty("args")?.toString()
     args = if (raw != null) listOf(raw) else listOf("5001,5002,10,50")
+}
+
+tasks.register<JavaExec>("runOursServer") {
+    // Local convenience: starts our submission entry point (QuietGameAgentServer
+    // serving RheaAgent via ServerMain) without Docker, e.g. for pairing with
+    // runSmokeTest during development.
+    mainClass.set("ours.server.ServerMainKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
+tasks.register<JavaExec>("runSmokeTest") {
+    // CI/local Docker smoke test: connects a RemoteAgent to a already-running
+    // served agent (see ours/server/ServerMain.kt + ours/server/SmokeTestClient.kt)
+    // and plays one short game against GreedyHeuristicAgent.
+    mainClass.set("ours.server.SmokeTestClientKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+
+    // Support `--args="port timeoutMs maxTicks"` (all optional; env vars / defaults otherwise)
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
 }
