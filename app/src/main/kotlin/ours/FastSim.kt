@@ -1,0 +1,358 @@
+package ours
+
+import games.planetwars.core.GameParams
+import games.planetwars.core.GameState
+import games.planetwars.core.Player
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Flat-array re-implementation of [games.planetwars.core.ForwardModel].
+ *
+ * Semantics are replicated exactly (see FastSimDiffTest):
+ *   step = applyActions -> updateTransporters -> updatePlanets -> gameTick++
+ *
+ * Key details copied from the reference engine:
+ *  - a launch only succeeds if the source planet is owned by the acting player,
+ *    has no transporter in flight and has at least `numShips` ships; otherwise it
+ *    silently fails.
+ *  - transporter arrival is checked BEFORE the position is advanced, and arrival
+ *    means `distance(transporter.s, destination.position) < destination.radius`.
+ *  - owned planets gain `growthRate` EVERY tick, including the tick on which
+ *    combat is resolved; neutral planets never grow.
+ *  - pending arrivals are netted per planet before being applied; a negative
+ *    result flips ownership and the magnitude becomes the new garrison.
+ *
+ * Because a transporter travels in a straight line at constant velocity from a
+ * fixed source planet centre to a fixed destination planet, the number of ticks
+ * to arrival only depends on the (source, destination) pair. We precompute that
+ * by literally replaying the reference floating point arithmetic once per pair,
+ * so the precomputation is bit-exact rather than an analytic approximation.
+ */
+class FastSim(gs: GameState, val params: GameParams) {
+
+    companion object {
+        const val NEUTRAL = 0
+        const val P1 = 1
+        const val P2 = 2
+
+        /** sentinel for "this transporter never gets within the destination radius" */
+        const val NEVER = 1 shl 29
+
+        fun playerCode(p: Player): Int = when (p) {
+            Player.Player1 -> P1
+            Player.Player2 -> P2
+            Player.Neutral -> NEUTRAL
+        }
+
+        fun playerOf(code: Int): Player = when (code) {
+            P1 -> Player.Player1
+            P2 -> Player.Player2
+            else -> Player.Neutral
+        }
+    }
+
+    val n: Int = gs.planets.size
+
+    // ---- static per-map data -------------------------------------------------
+    val posX = DoubleArray(n)
+    val posY = DoubleArray(n)
+    val radius = DoubleArray(n)
+    val growth = DoubleArray(n)
+
+    /** euclidean distance between planet centres, indexed i * n + j */
+    val dist = DoubleArray(n * n)
+
+    /** ticks between launching at i and arriving at j (0 means "arrives on the launch tick") */
+    val arriveTicks = IntArray(n * n)
+
+    // ---- dynamic state -------------------------------------------------------
+    val owner = IntArray(n)
+    val ships = DoubleArray(n)
+
+    /** destination planet of the transporter parked at planet i, or -1 for none */
+    val tDest = IntArray(n)
+    val tOwner = IntArray(n)
+    val tShips = DoubleArray(n)
+
+    /** ticks remaining before the arrival check succeeds; 0 means it arrives this tick */
+    val tRemain = IntArray(n)
+
+    var tick: Int = 0
+
+    // ---- per-step scratch (no allocation in the hot loop) --------------------
+    private val pend1 = DoubleArray(n)
+    private val pend2 = DoubleArray(n)
+    private val pendDirty = BooleanArray(n)
+    private val dirtyList = IntArray(n)
+
+    init {
+        val speed = params.transporterSpeed
+        for (i in 0 until n) {
+            val p = gs.planets[i]
+            posX[i] = p.position.x
+            posY[i] = p.position.y
+            radius[i] = p.radius
+            growth[i] = p.growthRate
+        }
+        for (i in 0 until n) {
+            for (j in 0 until n) {
+                val dx = posX[j] - posX[i]
+                val dy = posY[j] - posY[i]
+                val m = sqrt(dx * dx + dy * dy)
+                dist[i * n + j] = m
+                // exactly mirror Vec2d: v = (t - s).normalize() * speed
+                var vx = 0.0
+                var vy = 0.0
+                if (m > 0.0) {
+                    val inv = 1.0 / m
+                    vx = (dx * inv) * speed
+                    vy = (dy * inv) * speed
+                }
+                arriveTicks[i * n + j] = ticksToArrive(posX[i], posY[i], vx, vy, j, m)
+            }
+        }
+        loadState(gs)
+    }
+
+    /** Replays the reference movement loop to find the arrival tick from (sx, sy). */
+    private fun ticksToArrive(sx0: Double, sy0: Double, vx: Double, vy: Double, dest: Int, roughDist: Double): Int {
+        var sx = sx0
+        var sy = sy0
+        val tx = posX[dest]
+        val ty = posY[dest]
+        val r = radius[dest]
+        val speed = params.transporterSpeed
+        val limit = if (speed > 0.0) (4.0 * roughDist / speed).toInt() + 64 else 64
+        var k = 0
+        while (k <= limit) {
+            val ex = sx - tx
+            val ey = sy - ty
+            if (sqrt(ex * ex + ey * ey) < r) return k
+            sx += vx
+            sy += vy
+            k++
+        }
+        return NEVER
+    }
+
+    /** Copies the mutable part of a [GameState] into this sim. Static map data must already match. */
+    fun loadState(gs: GameState) {
+        tick = gs.gameTick
+        for (i in 0 until n) {
+            val p = gs.planets[i]
+            owner[i] = playerCode(p.owner)
+            ships[i] = p.nShips
+            val t = p.transporter
+            if (t == null) {
+                tDest[i] = -1
+                tShips[i] = 0.0
+                tOwner[i] = 0
+                tRemain[i] = 0
+            } else {
+                tDest[i] = t.destinationIndex
+                tOwner[i] = playerCode(t.owner)
+                tShips[i] = t.nShips
+                // A transporter may already be part way along its route: replay from where it is.
+                tRemain[i] = ticksToArrive(
+                    t.s.x, t.s.y, t.v.x, t.v.y, t.destinationIndex,
+                    dist[i * n + t.destinationIndex]
+                )
+            }
+            pend1[i] = 0.0
+            pend2[i] = 0.0
+            pendDirty[i] = false
+        }
+    }
+
+    // ---- snapshots for rollouts ---------------------------------------------
+
+    class Snapshot(n: Int) {
+        val owner = IntArray(n)
+        val ships = DoubleArray(n)
+        val tDest = IntArray(n)
+        val tOwner = IntArray(n)
+        val tShips = DoubleArray(n)
+        val tRemain = IntArray(n)
+        var tick = 0
+    }
+
+    fun newSnapshot() = Snapshot(n)
+
+    fun save(s: Snapshot) {
+        System.arraycopy(owner, 0, s.owner, 0, n)
+        System.arraycopy(ships, 0, s.ships, 0, n)
+        System.arraycopy(tDest, 0, s.tDest, 0, n)
+        System.arraycopy(tOwner, 0, s.tOwner, 0, n)
+        System.arraycopy(tShips, 0, s.tShips, 0, n)
+        System.arraycopy(tRemain, 0, s.tRemain, 0, n)
+        s.tick = tick
+    }
+
+    fun restore(s: Snapshot) {
+        System.arraycopy(s.owner, 0, owner, 0, n)
+        System.arraycopy(s.ships, 0, ships, 0, n)
+        System.arraycopy(s.tDest, 0, tDest, 0, n)
+        System.arraycopy(s.tOwner, 0, tOwner, 0, n)
+        System.arraycopy(s.tShips, 0, tShips, 0, n)
+        System.arraycopy(s.tRemain, 0, tRemain, 0, n)
+        tick = s.tick
+    }
+
+    // ---- the forward model ---------------------------------------------------
+
+    /**
+     * One simultaneous-move tick. A source index < 0 means "do nothing".
+     * Actions that are not legal fail silently, exactly as in the reference engine.
+     */
+    fun step(src1: Int, dst1: Int, num1: Double, src2: Int, dst2: Int, num2: Double) {
+        applyAction(P1, src1, dst1, num1)
+        applyAction(P2, src2, dst2, num2)
+
+        // --- updateTransporters: arrival is tested before the move ---
+        var nDirty = 0
+        for (i in 0 until n) {
+            val d = tDest[i]
+            if (d >= 0) {
+                if (tRemain[i] == 0) {
+                    if (!pendDirty[d]) {
+                        pendDirty[d] = true
+                        dirtyList[nDirty++] = d
+                    }
+                    if (tOwner[i] == P1) pend1[d] += tShips[i] else pend2[d] += tShips[i]
+                    tDest[i] = -1
+                } else {
+                    tRemain[i]--
+                }
+            }
+        }
+
+        // --- updatePlanets ---
+        for (i in 0 until n) {
+            val o = owner[i]
+            if (o == NEUTRAL) {
+                if (pendDirty[i]) {
+                    val incoming = pend1[i] - pend2[i]
+                    var s = ships[i] - abs(incoming)
+                    if (s < 0) {
+                        owner[i] = if (incoming > 0) P1 else P2
+                        s = -s
+                    }
+                    ships[i] = s
+                }
+            } else {
+                var s = ships[i] + growth[i]
+                if (pendDirty[i]) {
+                    s += if (o == P1) pend1[i] - pend2[i] else pend2[i] - pend1[i]
+                    if (s < 0) {
+                        owner[i] = 3 - o
+                        s = -s
+                    }
+                }
+                ships[i] = s
+            }
+        }
+
+        for (k in 0 until nDirty) {
+            val d = dirtyList[k]
+            pendDirty[d] = false
+            pend1[d] = 0.0
+            pend2[d] = 0.0
+        }
+        tick++
+    }
+
+    /**
+     * Same as [step] but with the actions labelled by who is acting rather than by
+     * argument position - [step] takes (player1action, player2action) positionally,
+     * which is very easy to get wrong when the agent is playing as Player2.
+     */
+    fun stepAs(actor: Int, aSrc: Int, aDst: Int, aNum: Double, oSrc: Int, oDst: Int, oNum: Double) {
+        if (actor == P1) step(aSrc, aDst, aNum, oSrc, oDst, oNum)
+        else step(oSrc, oDst, oNum, aSrc, aDst, aNum)
+    }
+
+    private fun applyAction(p: Int, src: Int, dst: Int, num: Double) {
+        if (src < 0 || dst < 0) return
+        if (tDest[src] == -1 && owner[src] == p && ships[src] >= num) {
+            ships[src] -= num
+            tDest[src] = dst
+            tOwner[src] = p
+            tShips[src] = num
+            tRemain[src] = arriveTicks[src * n + dst]
+        }
+    }
+
+    fun isTerminal(): Boolean {
+        if (tick > params.maxTicks) return true
+        var has1 = false
+        var has2 = false
+        for (i in 0 until n) {
+            val o = owner[i]
+            if (o == P1) has1 = true else if (o == P2) has2 = true
+        }
+        return !has1 || !has2
+    }
+
+    // ---- scoring helpers -----------------------------------------------------
+
+    /** Garrison ships only, matching ForwardModel.getShips (in-transit ships do NOT count). */
+    fun garrison(p: Int): Double {
+        var s = 0.0
+        for (i in 0 until n) if (owner[i] == p) s += ships[i]
+        return s
+    }
+
+    /** Garrison plus the ships this player currently has in flight. */
+    fun totalShips(p: Int): Double {
+        var s = 0.0
+        for (i in 0 until n) {
+            if (owner[i] == p) s += ships[i]
+            if (tDest[i] >= 0 && tOwner[i] == p) s += tShips[i]
+        }
+        return s
+    }
+
+    fun planetCount(p: Int): Int {
+        var c = 0
+        for (i in 0 until n) if (owner[i] == p) c++
+        return c
+    }
+
+    fun growthOwned(p: Int): Double {
+        var g = 0.0
+        for (i in 0 until n) if (owner[i] == p) g += growth[i]
+        return g
+    }
+
+    /**
+     * Heuristic value of the position from the point of view of player [p].
+     *
+     * Planet control is weighted by growth rate, which is the real long run asset.
+     * In-flight ships are credited because they land eventually - EXCEPT when they
+     * cannot land before maxTicks, since only planet garrisons count at the end of
+     * the game and anything still in transit is simply lost.
+     */
+    fun evaluate(p: Int, growthWeight: Double, planetWeight: Double = 0.0, transitWeight: Double = 1.0): Double {
+        val opp = 3 - p
+        val lastUsefulTick = params.maxTicks
+        var s = 0.0
+        for (i in 0 until n) {
+            val o = owner[i]
+            if (o == p) s += ships[i] + growthWeight * growth[i] + planetWeight
+            else if (o == opp) s -= ships[i] + growthWeight * growth[i] + planetWeight
+            val d = tDest[i]
+            if (d >= 0 && tick + tRemain[i] <= lastUsefulTick) {
+                if (tOwner[i] == p) s += transitWeight * tShips[i]
+                else if (tOwner[i] == opp) s -= transitWeight * tShips[i]
+            }
+        }
+        return s
+    }
+
+    /** True if a transporter launched now from [src] to [dst] would still land before the game ends. */
+    fun landsInTime(src: Int, dst: Int): Boolean {
+        val a = arriveTicks[src * n + dst]
+        return a < NEVER && tick + a <= params.maxTicks
+    }
+}

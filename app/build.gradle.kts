@@ -92,6 +92,14 @@ tasks.register<JavaExec>("runOursLeague") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
 
+tasks.register<JavaExec>("runQuickEval") {
+    mainClass.set("ours.RunQuickEvalKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) })
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+}
+
 tasks.register<JavaExec>("runRemotePairEvaluation") {
     // Kotlin entry point above
     mainClass.set("games.planetwars.runners.RunRemotePairEvaluationKt")
