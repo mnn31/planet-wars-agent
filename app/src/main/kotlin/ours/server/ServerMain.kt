@@ -18,12 +18,15 @@ private fun leagueSafeBudgetMs(): Long =
 /**
  * Zero-arg wrapper around [RheaAgent] so it can be instantiated by reflection
  * (`agentClass.createInstance()`) inside [QuietGameAgentServer], which requires
- * a class with no required constructor arguments. RheaAgent itself is not
- * modified - this class only fixes the one constructor parameter we need to
- * control from the environment (the search time budget) and delegates every
+ * a class with no required constructor arguments. It delegates every
  * [PlanetWarsAgent] method straight through to a real RheaAgent instance.
+ *
+ * The instance is built by [RheaAgent.torracat], which is the verified competition
+ * configuration - see EXPERIMENTS.md. RheaAgent's own constructor defaults still
+ * reproduce the previous agent (Litten) so the experiments stay reproducible, so the
+ * choice of configuration has to be made explicitly here.
  */
-class LeagueRheaAgent : PlanetWarsAgent by RheaAgent(timeBudgetMillis = leagueSafeBudgetMs())
+class LeagueRheaAgent : PlanetWarsAgent by RheaAgent.torracat(timeBudgetMillis = leagueSafeBudgetMs())
 
 /**
  * Competition entry point: serves [RheaAgent] (via [LeagueRheaAgent]) over the

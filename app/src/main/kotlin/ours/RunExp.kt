@@ -1,0 +1,411 @@
+package ours
+
+import competition_entry.GreedyHeuristicAgent
+import games.planetwars.agents.PlanetWarsAgent
+import games.planetwars.core.GameParamGenerator
+import games.planetwars.core.GameParams
+import games.planetwars.core.GameStateFactory
+import games.planetwars.core.Player
+import games.planetwars.agents.random.CarefulRandomAgent
+import ours.harness.AgentFactory
+import ours.harness.MatchRunner
+import ours.harness.Wilson
+import ours.sparring.GalacticArmadaAgent
+import ours.sparring.PassivePuncherAgent
+import ours.sparring.TitansHeuristicAgent
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/*
+ * ours.RunExp - the Charmeleon experiment driver.
+ *
+ * Everything here is built on top of ours.harness (mirrored seeded game-pairs, Wilson CIs)
+ * without modifying it. The one thing it adds over ours.harness.RunLeague is
+ *   (a) arbitrary RheaAgent configurations from the command line, and
+ *   (b) per-seat (P1/P2) win rates, which are the regression guard for the FastSim
+ *       stepAs seat bug, and which MatchResult does not retain.
+ *
+ * usage: ./gradlew runExp -Pargs="<mode> <args...>"
+ *   gauntlet <pairs> <cfg>                       Rhea(cfg) vs the four sparring partners
+ *   h2h      <pairs> <cfgA> <cfgB>               head to head, mirrored pairs
+ *   sweep    <pairs> <baseCfg> <cfg1> <cfg2> ... every cfgN played head to head vs baseCfg
+ *   qual     <pairs> <cfg>                       the 40ms/20-planet/1000-tick qualifier gate
+ *   bench    <cfg>                               rollouts per move + cold-start timing
+ *
+ * A <cfg> is a comma separated key=value list, e.g.
+ *   "budget=40,horizon=24,tail=160,opp=greedy"
+ * Empty or "-" means every default (which is exactly the shipped Charmander config).
+ */
+
+// --------------------------------------------------------------------------------------
+// config parsing
+// --------------------------------------------------------------------------------------
+
+data class RheaCfg(
+    val budget: Long = 40,
+    val horizon: Int = 24,
+    val macro: Int = 1,
+    val tail: Int = 160,
+    val growth: Double = 1.0,
+    val growthCap: Double = 1e9,
+    val planetW: Double = 10.0,
+    val transitW: Double = 0.85,
+    val discount: Double = 0.97,
+    val evalPeriod: Int = 10,
+    val pmut: Double = 0.15,
+    val restart: Int = 400,
+    val oppPeriod: Int = 1,
+    val safety: Double = 0.85,
+    val src: Int = 4,
+    val tgt: Int = 4,
+    val fixed: Int = 0,
+    val opp: String = "greedy",
+    val agg: String = "min",
+    val threads: Int = 1,
+    val warmup: Boolean = false,
+    val reinforce: Boolean = false,
+    val myTail: String = "tail",
+    val firstMoveFraction: Double = 1.0,
+    val pop: Int = 1,
+) {
+    fun build(seed: Long?): RheaAgent = RheaAgent(
+        timeBudgetMillis = budget, horizon = horizon, macroTicks = macro, tailTicks = tail,
+        growthFactor = growth, growthWeightCap = growthCap, planetWeight = planetW,
+        transitWeight = transitW, discount = discount, evalPeriod = evalPeriod,
+        probMutation = pmut, restartAfter = restart, oppPeriod = oppPeriod,
+        useOpponentModel = opp != "none", safetyFraction = safety, rngSeed = seed,
+        srcRanks = src, tgtRanks = tgt, fixedRollouts = fixed, oppModel = opp, oppAgg = agg,
+        threads = threads, warmup = warmup, reinforce = reinforce, myTail = myTail,
+        firstMoveFraction = firstMoveFraction, pop = pop,
+    )
+}
+
+fun parseCfg(spec: String): RheaCfg {
+    var c = RheaCfg()
+    if (spec.isBlank() || spec == "-") return c
+    for (tok in spec.split(',')) {
+        if (tok.isBlank()) continue
+        val (kRaw, v) = tok.split('=', limit = 2)
+        c = when (kRaw.trim()) {
+            "budget" -> c.copy(budget = v.toLong())
+            "horizon" -> c.copy(horizon = v.toInt())
+            "macro" -> c.copy(macro = v.toInt())
+            "tail" -> c.copy(tail = v.toInt())
+            "growth" -> c.copy(growth = v.toDouble())
+            "growthCap" -> c.copy(growthCap = v.toDouble())
+            "planetW" -> c.copy(planetW = v.toDouble())
+            "transitW" -> c.copy(transitW = v.toDouble())
+            "discount" -> c.copy(discount = v.toDouble())
+            "evalPeriod" -> c.copy(evalPeriod = v.toInt())
+            "pmut" -> c.copy(pmut = v.toDouble())
+            "restart" -> c.copy(restart = v.toInt())
+            "oppPeriod" -> c.copy(oppPeriod = v.toInt())
+            "safety" -> c.copy(safety = v.toDouble())
+            "src" -> c.copy(src = v.toInt())
+            "tgt" -> c.copy(tgt = v.toInt())
+            "fixed" -> c.copy(fixed = v.toInt())
+            "opp" -> c.copy(opp = v)
+            "agg" -> c.copy(agg = v)
+            "threads" -> c.copy(threads = v.toInt())
+            "warmup" -> c.copy(warmup = v.toBoolean())
+            "reinforce" -> c.copy(reinforce = v.toBoolean())
+            "myTail" -> c.copy(myTail = v)
+            "firstMove" -> c.copy(firstMoveFraction = v.toDouble())
+            "pop" -> c.copy(pop = v.toInt())
+            else -> throw IllegalArgumentException("unknown config key '$kRaw'")
+        }
+    }
+    return c
+}
+
+// --------------------------------------------------------------------------------------
+// running matches with per-seat accounting
+// --------------------------------------------------------------------------------------
+
+class SeatResult(val nameA: String, val nameB: String) {
+    var winsA = 0
+    var winsB = 0
+    var draws = 0
+
+    // A's record split by the seat A occupied
+    var aP1Wins = 0
+    var aP1Games = 0
+    var aP2Wins = 0
+    var aP2Games = 0
+
+    var maxMoveMsA = 0.0
+    var maxMoveMsB = 0.0
+    var slowA = 0
+    var slowB = 0
+    var excA = 0
+    var excB = 0
+    var movesA = 0L
+
+    val n: Int get() = winsA + winsB + draws
+    val scoreA: Double get() = winsA + 0.5 * draws
+    val wrA: Double get() = if (n == 0) 0.0 else scoreA / n
+    val ci: Pair<Double, Double> get() = Wilson.interval(scoreA, n)
+
+    fun line(): String {
+        val (lo, hi) = ci
+        val p1 = if (aP1Games == 0) 0.0 else 100.0 * aP1Wins / aP1Games
+        val p2 = if (aP2Games == 0) 0.0 else 100.0 * aP2Wins / aP2Games
+        return ("%-34s vs %-24s  %3d-%3d-%2d  WR=%5.1f%%  CI=[%.1f%%, %.1f%%]  seat P1/P2=%.0f%%/%.0f%%  " +
+                "maxMs A/B=%.0f/%.0f  slow=%d/%d  exc=%d/%d").format(
+            nameA, nameB, winsA, winsB, draws, 100 * wrA, 100 * lo, 100 * hi, p1, p2,
+            maxMoveMsA, maxMoveMsB, slowA, slowB, excA, excB
+        )
+    }
+}
+
+/** True if the Wilson 95% CI for A's win rate lies strictly above 50%. */
+fun significantlyBetter(r: SeatResult): Boolean = r.ci.first > 0.5
+
+private const val SLOW_MS = 40.0
+
+fun runMatch(
+    nameA: String, fa: AgentFactory,
+    nameB: String, fb: AgentFactory,
+    nPairs: Int, masterSeed: Long, conc: Int,
+    baseParams: GameParams? = null,
+    slowMs: Double = SLOW_MS,
+): SeatResult {
+    val res = SeatResult(nameA, nameB)
+    val pool = Executors.newFixedThreadPool(conc)
+    val done = AtomicInteger()
+    val outcomes = pool.invokeAll((0 until nPairs).map { idx ->
+        Callable {
+            val o = MatchRunner.playPair(idx, fa, fb, masterSeed, baseParams)
+            val d = done.incrementAndGet()
+            if (d % 25 == 0) System.err.println("    ... $d/$nPairs pairs")
+            o
+        }
+    }).map { it.get() }.flatten()
+    pool.shutdown()
+
+    for (o in outcomes) {
+        val aWon = if (o.agentAWasPlayer1) o.winner == Player.Player1 else o.winner == Player.Player2
+        val bWon = if (o.agentAWasPlayer1) o.winner == Player.Player2 else o.winner == Player.Player1
+        when {
+            o.winner == Player.Neutral -> res.draws++
+            aWon -> res.winsA++
+            bWon -> res.winsB++
+        }
+        if (o.agentAWasPlayer1) {
+            res.aP1Games++; if (aWon) res.aP1Wins++
+        } else {
+            res.aP2Games++; if (aWon) res.aP2Wins++
+        }
+        for (t in o.agentATimesNanos) {
+            val ms = t / 1e6
+            if (ms > res.maxMoveMsA) res.maxMoveMsA = ms
+            if (ms > slowMs) res.slowA++
+        }
+        for (t in o.agentBTimesNanos) {
+            val ms = t / 1e6
+            if (ms > res.maxMoveMsB) res.maxMoveMsB = ms
+            if (ms > slowMs) res.slowB++
+        }
+        res.movesA += o.agentATimesNanos.size
+        res.excA += o.agentAExceptions
+        res.excB += o.agentBExceptions
+    }
+    return res
+}
+
+// --------------------------------------------------------------------------------------
+// modes
+// --------------------------------------------------------------------------------------
+
+private fun sparringField(): List<Pair<String, AgentFactory>> = listOf(
+    "TitansHeuristic" to { TitansHeuristicAgent() as PlanetWarsAgent },
+    "GalacticArmada" to { GalacticArmadaAgent() as PlanetWarsAgent },
+    "PassivePuncher" to { PassivePuncherAgent() as PlanetWarsAgent },
+    "GreedyHeuristic" to { GreedyHeuristicAgent() as PlanetWarsAgent },
+)
+
+/**
+ * Deterministic per-game agent seeds: each factory call gets the next seed in a fixed
+ * sequence derived from the label, so a re-run of the same experiment sees the same
+ * random stream even though the harness dispatches pairs across threads out of order.
+ */
+private fun seededFactory(cfg: RheaCfg, label: String): AgentFactory {
+    val counter = AtomicInteger()
+    val base = label.hashCode().toLong() * 0x9E3779B97F4A7C15uL.toLong()
+    return { cfg.build(base + counter.getAndIncrement() * 0x100000001B3L) }
+}
+
+private fun bench(cfg: RheaCfg) {
+    println("--- throughput / cold start (single threaded, machine load matters) ---")
+    for (nPlanets in intArrayOf(10, 20, 30)) {
+        val params = GameParamGenerator.randomParams(nPlanets.toLong())
+            .copy(numPlanets = nPlanets, newMapEachRun = false)
+        val state = GameStateFactory(params, seed = 42L).createGame()
+        val agent = cfg.build(1234L)
+        val prepStart = System.nanoTime()
+        agent.prepareToPlayAs(Player.Player1, params)
+        val prepMs = (System.nanoTime() - prepStart) / 1e6
+        val coldStart = System.nanoTime()
+        agent.getAction(state.deepCopy())
+        val coldMs = (System.nanoTime() - coldStart) / 1e6
+        var second = 0.0
+        run {
+            val t = System.nanoTime()
+            agent.getAction(state.deepCopy())
+            second = (System.nanoTime() - t) / 1e6
+        }
+        repeat(30) { agent.getAction(state.deepCopy()) }
+        var rollouts = 0L
+        var nanos = 0L
+        var worst = 0L
+        repeat(50) {
+            agent.getAction(state.deepCopy())
+            rollouts += agent.lastRollouts
+            nanos += agent.lastNanos
+            if (agent.lastNanos > worst) worst = agent.lastNanos
+        }
+        println(
+            ("planets=%2d  prepareMs=%6.1f  coldMove=%6.2fms  2ndMove=%6.2fms  " +
+                    "warmRollouts/move=%6.0f  rollouts/ms=%6.1f  worstWarmMove=%.2fms").format(
+                nPlanets, prepMs, coldMs, second, rollouts / 50.0,
+                rollouts / (nanos / 1e6), worst / 1e6
+            )
+        )
+        agent.close()
+    }
+}
+
+fun main(args: Array<String>) {
+    val mode = args.getOrNull(0) ?: "bench"
+    val conc = System.getProperty("pw.conc")?.toIntOrNull()
+        ?: (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)
+    val seed = System.getProperty("pw.seed")?.toLongOrNull() ?: 20260731L
+    val t0 = System.currentTimeMillis()
+    println("# RunExp mode=$mode conc=$conc seed=$seed cores=${Runtime.getRuntime().availableProcessors()}")
+
+    when (mode) {
+        "bench" -> bench(parseCfg(args.getOrElse(1) { "-" }))
+
+        "gauntlet" -> {
+            val pairs = args[1].toInt()
+            val spec = args.getOrElse(2) { "-" }
+            val cfg = parseCfg(spec)
+            println("# gauntlet: Rhea[$spec] vs sparring field, $pairs pairs (${pairs * 2} games) each")
+            var sum = 0.0
+            for ((name, f) in sparringField()) {
+                val r = runMatch("Rhea[$spec]", seededFactory(cfg, spec), name, f, pairs, seed, conc)
+                println(r.line())
+                sum += r.wrA
+            }
+            println("# gauntlet mean win rate = %.1f%%".format(100.0 * sum / 4))
+        }
+
+        // Two configs run against the same field, alternating matchup by matchup inside one
+        // process, so both see the same machine load. This is the fair way to check "does the
+        // new config regress on the gauntlet" on a box we do not have to ourselves.
+        "gauntlet2" -> {
+            val pairs = args[1].toInt()
+            val sa = args[2]
+            val sb = args.getOrElse(3) { "-" }
+            val ca = parseCfg(sa)
+            val cb = parseCfg(sb)
+            println("# matched gauntlet: A[$sa] and B[$sb], $pairs pairs each, interleaved")
+            var sumA = 0.0
+            var sumB = 0.0
+            for ((name, f) in sparringField()) {
+                val ra = runMatch("A[$sa]", seededFactory(ca, "A$sa"), name, f, pairs, seed, conc)
+                println(ra.line())
+                val rb = runMatch("B[$sb]", seededFactory(cb, "B$sb"), name, f, pairs, seed, conc)
+                println(rb.line())
+                sumA += ra.wrA; sumB += rb.wrA
+            }
+            println("# A mean = %.1f%%   B mean = %.1f%%".format(100 * sumA / 4, 100 * sumB / 4))
+        }
+
+        // fresh-JVM first-move cost at a given planet count; run one planet count per JVM or
+        // the earlier iterations warm the later ones up and the measurement is meaningless
+        "cold" -> {
+            val cfg = parseCfg(args.getOrElse(1) { "-" })
+            val nPlanets = args.getOrElse(2) { "30" }.toInt()
+            val params = GameParamGenerator.randomParams(7L).copy(numPlanets = nPlanets, newMapEachRun = false)
+            val state = GameStateFactory(params, seed = 99L).createGame()
+            val agent = cfg.build(1234L)
+            val p0 = System.nanoTime()
+            agent.prepareToPlayAs(Player.Player1, params)
+            val prepMs = (System.nanoTime() - p0) / 1e6
+            val m0 = System.nanoTime()
+            agent.getAction(state.deepCopy())
+            val moveMs = (System.nanoTime() - m0) / 1e6
+            val roll1 = agent.lastRollouts
+            val m1 = System.nanoTime()
+            agent.getAction(state.deepCopy())
+            val move2Ms = (System.nanoTime() - m1) / 1e6
+            println("COLD planets=%d prepareToPlayAs=%.1fms firstMove=%.2fms secondMove=%.2fms rollouts1=%d"
+                .format(nPlanets, prepMs, moveMs, move2Ms, roll1))
+            agent.close()
+        }
+
+        // Screen several configs against ONE named sparring partner. Self-play sweeps optimise
+        // for beating ourselves, which does not automatically transfer to the matchup we are
+        // actually losing; this is the transfer check.
+        "vsone" -> {
+            val pairs = args[1].toInt()
+            val oppName = args[2]
+            val (name, f) = sparringField().firstOrNull { it.first.equals(oppName, true) }
+                ?: error("unknown sparring agent $oppName; have ${sparringField().map { it.first }}")
+            println("# screening vs $name, $pairs pairs (${pairs * 2} games) each")
+            for (i in 3 until args.size) {
+                val spec = args[i]
+                val r = runMatch("[$spec]", seededFactory(parseCfg(spec), "A$spec"), name, f, pairs, seed, conc)
+                println(r.line())
+            }
+        }
+
+        "h2h" -> {
+            val pairs = args[1].toInt()
+            val sa = args[2]
+            val sb = args.getOrElse(3) { "-" }
+            val r = runMatch(
+                "A[$sa]", seededFactory(parseCfg(sa), "A$sa"),
+                "B[$sb]", seededFactory(parseCfg(sb), "B$sb"),
+                pairs, seed, conc
+            )
+            println(r.line())
+            println("# significant = ${significantlyBetter(r)}")
+        }
+
+        "sweep" -> {
+            val pairs = args[1].toInt()
+            val baseSpec = args[2]
+            val baseCfg = parseCfg(baseSpec)
+            println("# sweep vs base [$baseSpec], $pairs pairs (${pairs * 2} games) each")
+            for (i in 3 until args.size) {
+                val spec = args[i]
+                val r = runMatch(
+                    "[$spec]", seededFactory(parseCfg(spec), "A$spec"),
+                    "base", seededFactory(baseCfg, "B$baseSpec"),
+                    pairs, seed, conc
+                )
+                println(r.line() + if (significantlyBetter(r)) "  *SIG*" else "")
+            }
+        }
+
+        "qual" -> {
+            val pairs = args[1].toInt()
+            val spec = args.getOrElse(2) { "-" }
+            val cfg = parseCfg(spec)
+            val qp = GameParams(numPlanets = 20, maxTicks = 1000, newMapEachRun = false)
+            val rc = runMatch("Rhea[$spec]", seededFactory(cfg, spec), "CarefulRandom",
+                { CarefulRandomAgent() }, pairs, seed, conc, qp)
+            val rg = runMatch("Rhea[$spec]", seededFactory(cfg, spec), "GreedyHeuristic",
+                { GreedyHeuristicAgent() }, pairs, seed, conc, qp)
+            println(rc.line())
+            println(rg.line())
+            println("# QUALIFIER average = %.1f%% (gate 60%%)".format(50.0 * (rc.wrA + rg.wrA)))
+        }
+
+        else -> error("unknown mode $mode")
+    }
+    println("# wall clock: %.1fs".format((System.currentTimeMillis() - t0) / 1000.0))
+}

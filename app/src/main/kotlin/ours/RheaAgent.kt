@@ -4,7 +4,11 @@ import games.planetwars.agents.Action
 import games.planetwars.agents.PlanetWarsPlayer
 import games.planetwars.core.GameParams
 import games.planetwars.core.GameState
+import games.planetwars.core.GameStateFactory
 import games.planetwars.core.Player
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.random.Random
 
 /**
@@ -22,10 +26,11 @@ import kotlin.random.Random
  * ~180 ticks of lookahead while only the opening ~24 ticks are actually searched.
  *
  * Search: shift buffer + (1+1) hill climber with random restarts, running as many
- * rollouts as fit inside [timeBudgetMillis].
+ * rollouts as fit inside [timeBudgetMillis] (or exactly [fixedRollouts] rollouts
+ * when that is set, which makes an experiment reproducible and immune to CPU load).
  *
- * Opponent model: the greedy heuristic policy (same shape as GreedyHeuristicAgent)
- * evaluated from the flat arrays, so it costs ~2n per tick.
+ * Opponent model: selectable, see [oppModel]. All models are evaluated from the flat
+ * arrays so the cheap ones cost ~2n per simulated tick.
  *
  * Endgame handling: only planet garrisons count when the clock runs out, so ships
  * still in transit at maxTicks are worthless. The agent never launches a transport
@@ -60,55 +65,140 @@ class RheaAgent(
      */
     val safetyFraction: Double = 0.85,
     rngSeed: Long? = null,
+    // ---- added for the Charmeleon experiments; defaults reproduce the old behaviour ----
+    /** number of distinct source ranks a gene can select between */
+    val srcRanks: Int = 4,
+    /** number of distinct target ranks a gene can select between */
+    val tgtRanks: Int = 4,
+    /**
+     * When > 0 the search performs exactly this many rollouts per move and ignores
+     * the clock. Used for hyper-parameter experiments: it removes CPU-load noise and
+     * makes a run reproducible. Never use this in a real match.
+     */
+    val fixedRollouts: Int = 0,
+    /**
+     * Opponent policy simulated inside rollouts. One of
+     *   none | greedy | tail | titans | defend
+     * Several may be combined with '+', e.g. "greedy+titans", in which case every
+     * candidate is evaluated once per model and the scores aggregated with [oppAgg].
+     */
+    val oppModel: String = "greedy",
+    /** aggregation across multiple opponent models: min (worst case) or mean */
+    val oppAgg: String = "min",
+    /**
+     * When true a gene may also choose "reinforce": send ships to one of OUR OWN planets that
+     * is about to be lost to fleets already in flight. The shipped Charmander agent has no
+     * reinforcement move at all - `selectTargets` skips every planet we own - so a planet of
+     * ours can only ever be saved by the garrison already standing on it.
+     */
+    val reinforce: Boolean = false,
+    /** policy played for our own side during the rollout tail: tail | defend */
+    val myTail: String = "tail",
+    /**
+     * Population size per hill climber. 1 = the shipped (1+1) climber. Anything larger runs a
+     * steady state (mu+1) EA instead: the whole population is carried across moves through the
+     * shift buffer, a uniformly chosen parent is mutated each iteration and the child replaces
+     * the population's worst member if it beats it.
+     */
+    val pop: Int = 1,
+    /** number of independent hill climbers run in parallel (1 = single threaded) */
+    val threads: Int = 1,
+    /**
+     * Run a synthetic warm-up search inside prepareToPlayAs (untimed) so the JIT cost and the
+     * FastSim travel-table precompute are paid outside the per-move budget. Defaults to false
+     * purely so that `RheaAgent(budget)` still reproduces the shipped Charmander behaviour
+     * bit-for-bit; the shipped configuration turns it on.
+     */
+    val warmup: Boolean = false,
+    /**
+     * Extra shrink applied to the budget of the FIRST move of each game. A timeout costs the
+     * whole tick, and the first move of a game is the one most likely to be hit by residual
+     * JIT/GC/scheduling jitter (this is sebba14's firstMoveBudgetMs trick, see intel.md B.5).
+     * One shortened tick out of 2000 is free; a timeout is not.
+     */
+    val firstMoveFraction: Double = 1.0,
 ) : PlanetWarsPlayer() {
 
     companion object {
-        /** number of distinct source ranks; the extra value encodes "wait" */
-        const val SRC_RANKS = 4
-        const val WAIT = SRC_RANKS
-        const val SRC_VALUES = SRC_RANKS + 1
-        const val TGT_RANKS = 4
+        /**
+         * The shipped competition configuration ("Torracat").
+         *
+         * The constructor defaults deliberately still reproduce the previous shipped agent
+         * ("Litten", = git HEAD) bit-for-bit, so that every experiment recorded in EXPERIMENTS.md
+         * stays reproducible by passing plain defaults. This factory is the one place that names
+         * the configuration we actually play. Each deviation from the defaults is justified by a
+         * measured, significant result:
+         *
+         *  - `reinforce = true`      +15 pts head to head  (EXPERIMENTS.md section 3)
+         *  - `oppModel = "none"`     +21 pts head to head  (EXPERIMENTS.md section 4)
+         *  - `warmup = true`         3.4x more search on move 1, free (section 5)
+         *  - `firstMoveFraction`     first move 23 ms instead of 34.5 ms (section 5)
+         *
+         * Combined: 90.75% over 400 mirrored games versus the defaults, Wilson 95% CI
+         * [87.5%, 93.3%].
+         */
+        fun torracat(timeBudgetMillis: Long, threads: Int = 1): RheaAgent = RheaAgent(
+            timeBudgetMillis = timeBudgetMillis,
+            reinforce = true,
+            oppModel = "none",
+            useOpponentModel = false,
+            warmup = true,
+            firstMoveFraction = 0.6,
+            threads = threads,
+        )
 
         /** last entry is the special "send just enough to take it" option */
         val FRACS = doubleArrayOf(0.25, 0.5, 0.75, 1.0, -1.0)
         const val GENE_SIZE = 3
+
+        const val OPP_NONE = 0
+        const val OPP_GREEDY = 1
+        const val OPP_TAIL = 2
+        const val OPP_TITANS = 3
+        const val OPP_DEFEND = 4
+
+        fun parseOppModel(spec: String): IntArray = spec.split('+').map {
+            when (it.trim().lowercase()) {
+                "none", "" -> OPP_NONE
+                "greedy" -> OPP_GREEDY
+                "tail" -> OPP_TAIL
+                "titans" -> OPP_TITANS
+                "defend" -> OPP_DEFEND
+                else -> throw IllegalArgumentException("unknown opponent model '$it'")
+            }
+        }.toIntArray()
     }
+
+    /** "wait" source rank: the extra value beyond the real ranks */
+    private val wait = srcRanks
+    private val srcValues = srcRanks + 1
+
+    /** target gene alphabet: the real ranks plus, optionally, one "reinforce" symbol */
+    private val tgtValues = tgtRanks + if (reinforce) 1 else 0
+    private val myTailDefends = myTail.lowercase() == "defend"
+
+    private val oppCodes: IntArray =
+        if (!useOpponentModel) intArrayOf(OPP_NONE) else parseOppModel(oppModel)
+    private val oppAggMin = oppAgg.lowercase() != "mean"
 
     // Each agent gets its own generator. Random.Default is shared and CAS-contended,
     // which is a real throughput loss when many agents run on separate threads.
-    private val rng: Random = Random(rngSeed ?: (System.nanoTime() * 6364136223846793005L + System.identityHashCode(this)))
+    private val baseSeed: Long =
+        rngSeed ?: (System.nanoTime() * 6364136223846793005L + System.identityHashCode(this))
 
-    private var sim: FastSim? = null
-    private var root: FastSim.Snapshot? = null
+    private val genomeLen = horizon * GENE_SIZE
+
     private var me = FastSim.P1
     private var opp = FastSim.P2
 
-    private val genomeLen = horizon * GENE_SIZE
-    private var genome = IntArray(genomeLen)
-    private var candidate = IntArray(genomeLen)
-    private var bestEver = IntArray(genomeLen)
-    private var bestEverScore = -Double.MAX_VALUE
-    private var haveGenome = false
-
-    // selection scratch
-    private val srcIdx = IntArray(SRC_RANKS)
-    private val srcVal = DoubleArray(SRC_RANKS)
-    private val tgtIdx = IntArray(TGT_RANKS)
-    private val tgtVal = DoubleArray(TGT_RANKS)
-    private val tgtDef = DoubleArray(TGT_RANKS)
-
-    // decoded action of the gene currently being applied
-    private var decSrc = -1
-    private var decDst = -1
-    private var decNum = 0.0
-
-    // opponent decoded action
-    private var oppSrc = -1
-    private var oppDst = -1
-    private var oppNum = 0.0
+    private val nWorkers = threads.coerceAtLeast(1)
+    private val workers: Array<Worker> = Array(nWorkers) { Worker(baseSeed + it * 0x9E3779B97F4A7C15uL.toLong()) }
+    private var pool: ExecutorService? = null
 
     /** growth weight in force for the current move: growthFactor x ticks left after the horizon */
     private var gwEff = 0.0
+    private var deadlineNanos = 0L
+    private var movesThisGame = 0
 
     /** rollouts performed on the most recent move, and the wall clock used */
     var lastRollouts = 0
@@ -116,350 +206,705 @@ class RheaAgent(
     var lastNanos = 0L
         private set
 
-    override fun getAgentType(): String = "RHEA-$horizon x$macroTicks-${timeBudgetMillis}ms"
+    override fun getAgentType(): String = "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${timeBudgetMillis}ms"
 
     override fun prepareToPlayAs(player: Player, params: GameParams, opponent: String?): String {
         super.prepareToPlayAs(player, params, opponent)
         me = FastSim.playerCode(player)
         opp = 3 - me
-        sim = null
-        haveGenome = false
-        bestEverScore = -Double.MAX_VALUE
+        for (w in workers) w.reset()
+        movesThisGame = 0
+        if (warmup) warmUp(params)
         return getAgentType()
+    }
+
+    /**
+     * prepareToPlayAs is not under the per-move timeout, so this is free time. We build a
+     * synthetic map of exactly the shape we are about to be given and run a full search on
+     * it. That JIT-compiles FastSim's constructor (the travel-time precompute), the rollout
+     * loop, the evaluator and the decoders, so the real first move is not a cold one.
+     */
+    private fun warmUp(params: GameParams) {
+        if (horizon <= 0) return
+        try {
+            val synthetic = GameStateFactory(params.copy(newMapEachRun = false), seed = 12345L).createGame()
+            repeat(3) {
+                val probe = Worker(baseSeed xor 0x5DEECE66DL)
+                probe.ensureSim(synthetic, params)
+                probe.searchFixed(synthetic, 400)
+            }
+        } catch (t: Throwable) {
+            // a warm-up failure must never cost us the game
+        }
     }
 
     override fun getAction(gameState: GameState): Action {
         val t0 = System.nanoTime()
-        val deadline = t0 + (timeBudgetMillis * 1_000_000L * safetyFraction).toLong()
-
-        val s = ensureSim(gameState)
-        s.loadState(gameState)
-        val rt = root!!
-        s.save(rt)
+        val frac = if (movesThisGame == 0) safetyFraction * firstMoveFraction else safetyFraction
+        movesThisGame++
+        deadlineNanos = t0 + (timeBudgetMillis * 1_000_000L * frac).toLong()
 
         // a planet is worth the ships it will still make before the clock runs out,
         // measured from the end of the rollout; this decays to zero in the endgame
-        val ticksLeftAfterHorizon = params.maxTicks - (s.tick + horizon * macroTicks + tailTicks)
+        val ticksLeftAfterHorizon = params.maxTicks - (gameState.gameTick + horizon * macroTicks + tailTicks)
         gwEff = (growthFactor * ticksLeftAfterHorizon).coerceIn(0.0, growthWeightCap)
 
-        // shift buffer: drop the gene we are about to play, append a fresh random one
-        if (haveGenome) {
-            System.arraycopy(genome, GENE_SIZE, genome, 0, genomeLen - GENE_SIZE)
-            randomiseGene(genome, horizon - 1)
+        // horizon 0 = "no search at all", i.e. the bare heuristic tail policy. Kept as a
+        // control condition: if the evolution cannot beat this, the search is not earning
+        // its budget.
+        if (horizon == 0) {
+            val w = workers[0]
+            val s = w.ensureSim(gameState, params)
+            s.loadState(gameState)
+            lastRollouts = 0
+            lastNanos = System.nanoTime() - t0
+            return if (w.myTailPolicy(s, me)) Action(player, w.decSrc, w.decDst, w.decNum)
+            else Action.doNothing()
+        }
+
+        val best: Worker
+        if (nWorkers == 1) {
+            val w = workers[0]
+            w.search(gameState, params)
+            best = w
         } else {
-            for (g in 0 until horizon) randomiseGene(genome, g)
-            haveGenome = true
+            val p = pool ?: Executors.newFixedThreadPool(nWorkers) { r ->
+                Thread(r, "rhea-worker").apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
+            }.also { pool = it }
+            val tasks = workers.map { w -> Callable { w.search(gameState, params); 0 } }
+            p.invokeAll(tasks)
+            // deterministic tie-break on worker index keeps the choice stable
+            var bi = 0
+            for (i in 1 until nWorkers) if (workers[i].bestScore > workers[bi].bestScore) bi = i
+            best = workers[bi]
         }
 
-        var bestScore = rollout(s, rt, genome)
-        var evals = 1
-        var sinceImprove = 0
-        System.arraycopy(genome, 0, bestEver, 0, genomeLen)
-        bestEverScore = bestScore
-
-        while (System.nanoTime() < deadline) {
-            if (sinceImprove >= restartAfter) {
-                // random restart; the incumbent is kept in bestEver
-                for (g in 0 until horizon) randomiseGene(candidate, g)
-                sinceImprove = 0
-            } else {
-                System.arraycopy(genome, 0, candidate, 0, genomeLen)
-                mutate(candidate)
-            }
-            val sc = rollout(s, rt, candidate)
-            evals++
-            if (sc >= bestScore) {
-                if (sc > bestScore) sinceImprove = 0 else sinceImprove++
-                bestScore = sc
-                val tmp = genome; genome = candidate; candidate = tmp
-                if (sc > bestEverScore) {
-                    bestEverScore = sc
-                    System.arraycopy(genome, 0, bestEver, 0, genomeLen)
-                }
-            } else {
-                sinceImprove++
-            }
-        }
-
-        if (bestEverScore > bestScore) {
-            System.arraycopy(bestEver, 0, genome, 0, genomeLen)
-        }
-
-        lastRollouts = evals
+        lastRollouts = workers.sumOf { it.rollouts }
         lastNanos = System.nanoTime() - t0
 
-        // decode the first gene against the real (root) state
-        s.restore(rt)
-        return if (decodeGene(s, me, genome, 0)) {
-            Action(player, decSrc, decDst, decNum)
+        val s = best.sim!!
+        s.restore(best.root!!)
+        return if (best.decodeGene(s, me, best.genome, 0)) {
+            Action(player, best.decSrc, best.decDst, best.decNum)
         } else {
             Action.doNothing()
         }
     }
 
-    private fun ensureSim(gameState: GameState): FastSim {
-        val cur = sim
-        if (cur != null && cur.n == gameState.planets.size && sameMap(cur, gameState)) return cur
-        val fresh = FastSim(gameState, params)
-        sim = fresh
-        root = fresh.newSnapshot()
-        haveGenome = false
-        return fresh
+    /** Shuts down the worker pool. Only needed by long-lived experiment drivers. */
+    fun close() {
+        pool?.shutdownNow()
+        pool = null
     }
 
-    private fun sameMap(s: FastSim, gs: GameState): Boolean {
-        for (i in 0 until s.n) {
-            val p = gs.planets[i]
-            if (s.posX[i] != p.position.x || s.posY[i] != p.position.y || s.radius[i] != p.radius) return false
+    // ==========================================================================
+    // One independent hill climber: its own sim, its own genome lineage, its own RNG.
+    // ==========================================================================
+    private inner class Worker(seed: Long) {
+        val rng: Random = Random(seed)
+
+        var sim: FastSim? = null
+        var root: FastSim.Snapshot? = null
+
+        var genome = IntArray(genomeLen)
+        var candidate = IntArray(genomeLen)
+        var haveGenome = false
+        var bestScore = -Double.MAX_VALUE
+        var rollouts = 0
+
+        // selection scratch
+        val srcIdx = IntArray(srcRanks)
+        val srcVal = DoubleArray(srcRanks)
+        val tgtIdx = IntArray(tgtRanks)
+        val tgtVal = DoubleArray(tgtRanks)
+        val tgtDef = DoubleArray(tgtRanks)
+
+        // decoded action of the gene currently being applied
+        var decSrc = -1
+        var decDst = -1
+        var decNum = 0.0
+
+        // opponent decoded action
+        var oppSrc = -1
+        var oppDst = -1
+        var oppNum = 0.0
+
+        /** per-planet net incoming enemy ships, used by the defensive opponent model */
+        var incoming: DoubleArray = DoubleArray(0)
+
+        fun reset() {
+            sim = null
+            root = null
+            haveGenome = false
+            bestScore = -Double.MAX_VALUE
         }
-        return true
-    }
 
-    // ---- genome helpers ------------------------------------------------------
-
-    private fun randomiseGene(g: IntArray, idx: Int) {
-        val b = idx * GENE_SIZE
-        g[b] = rng.nextInt(SRC_VALUES)
-        g[b + 1] = rng.nextInt(TGT_RANKS)
-        g[b + 2] = rng.nextInt(FRACS.size)
-    }
-
-    private fun randomiseLocus(g: IntArray, locus: Int) {
-        when (locus % GENE_SIZE) {
-            0 -> g[locus] = rng.nextInt(SRC_VALUES)
-            1 -> g[locus] = rng.nextInt(TGT_RANKS)
-            else -> g[locus] = rng.nextInt(FRACS.size)
+        fun ensureSim(gameState: GameState, p: GameParams): FastSim {
+            val cur = sim
+            if (cur != null && cur.n == gameState.planets.size && sameMap(cur, gameState)) return cur
+            val fresh = FastSim(gameState, p)
+            sim = fresh
+            root = fresh.newSnapshot()
+            incoming = DoubleArray(fresh.n)
+            haveGenome = false
+            return fresh
         }
-    }
 
-    private fun mutate(g: IntArray) {
-        // always change at least one locus so a candidate is never a pure copy
-        val forced = rng.nextInt(genomeLen)
-        randomiseLocus(g, forced)
-        for (i in 0 until genomeLen) {
-            if (i != forced && rng.nextDouble() < probMutation) randomiseLocus(g, i)
+        private fun sameMap(s: FastSim, gs: GameState): Boolean {
+            for (i in 0 until s.n) {
+                val p = gs.planets[i]
+                if (s.posX[i] != p.position.x || s.posY[i] != p.position.y || s.radius[i] != p.radius) return false
+            }
+            return true
         }
-    }
 
-    // ---- decoding ------------------------------------------------------------
+        // steady state (mu+1) population, only allocated when pop > 1
+        var popG: Array<IntArray>? = null
+        var popS: DoubleArray = DoubleArray(0)
 
-    /** Fills decSrc/decDst/decNum for gene [geneIdx]; returns false for "no action". */
-    private fun decodeGene(s: FastSim, who: Int, g: IntArray, geneIdx: Int): Boolean {
-        val b = geneIdx * GENE_SIZE
-        val srcRank = g[b]
-        if (srcRank == WAIT) return false
-        val nSrc = selectSources(s, who)
-        if (nSrc == 0) return false
-        val src = srcIdx[if (srcRank < nSrc) srcRank else nSrc - 1]
-        val nTgt = selectTargets(s, who, src)
-        if (nTgt == 0) return false
-        val tRank = g[b + 1]
-        val slot = if (tRank < nTgt) tRank else nTgt - 1
-        val dst = tgtIdx[slot]
-        val avail = s.ships[src]
-        val fr = FRACS[g[b + 2]]
-        var num = if (fr > 0.0) {
-            avail * fr
-        } else {
-            // "just enough": defence plus a small margin, capped at what we have
-            val need = tgtDef[slot] + 1.0
-            if (need >= avail) avail else need
-        }
-        if (num <= 0.0) return false
-        if (num > avail) num = avail
-        decSrc = src
-        decDst = dst
-        decNum = num
-        return true
-    }
+        /** Full search for one move, honouring either the clock or [fixedRollouts]. */
+        fun search(gameState: GameState, p: GameParams) {
+            if (pop > 1) { searchPop(gameState, p); return }
+            val s = ensureSim(gameState, p)
+            s.loadState(gameState)
+            val rt = root!!
+            s.save(rt)
 
-    /** Top-[SRC_RANKS] owned planets with a free transporter, ranked by garrison size. */
-    private fun selectSources(s: FastSim, who: Int): Int {
-        var cnt = 0
-        val n = s.n
-        for (i in 0 until n) {
-            if (s.owner[i] != who || s.tDest[i] >= 0) continue
-            val v = s.ships[i]
-            if (v <= 0.0) continue
-            var pos: Int
-            if (cnt < SRC_RANKS) {
-                pos = cnt; cnt++
+            // shift buffer: drop the gene we are about to play, append a fresh random one
+            if (haveGenome) {
+                System.arraycopy(genome, GENE_SIZE, genome, 0, genomeLen - GENE_SIZE)
+                randomiseGene(genome, horizon - 1)
             } else {
-                if (v <= srcVal[SRC_RANKS - 1]) continue
-                pos = SRC_RANKS - 1
+                for (g in 0 until horizon) randomiseGene(genome, g)
+                haveGenome = true
             }
-            while (pos > 0 && srcVal[pos - 1] < v) {
-                srcVal[pos] = srcVal[pos - 1]; srcIdx[pos] = srcIdx[pos - 1]; pos--
-            }
-            srcVal[pos] = v; srcIdx[pos] = i
-        }
-        return cnt
-    }
 
-    /**
-     * Top-[TGT_RANKS] planets not owned by [who], ranked by
-     * growth value per unit of (defence x travel time).
-     */
-    private fun selectTargets(s: FastSim, who: Int, src: Int): Int {
-        var cnt = 0
-        val n = s.n
-        val base = src * n
-        for (j in 0 until n) {
-            if (j == src) continue
-            val o = s.owner[j]
-            if (o == who) continue
-            // never launch ships that cannot land before the game ends: they are lost
-            if (!s.landsInTime(src, j)) continue
-            val ticks = s.arriveTicks[base + j]
-            val defence = if (o == FastSim.NEUTRAL) s.ships[j] else s.ships[j] + s.growth[j] * ticks
-            val v = (s.growth[j] * 1000.0 + 1.0) / ((defence + 2.0) * (ticks + 8.0))
-            var pos: Int
-            if (cnt < TGT_RANKS) {
-                pos = cnt; cnt++
+            var best = evalGenome(s, rt, genome)
+            var evals = 1
+            var sinceImprove = 0
+            val fixed = fixedRollouts
+            while (if (fixed > 0) evals < fixed else System.nanoTime() < deadlineNanos) {
+                if (sinceImprove >= restartAfter) {
+                    for (g in 0 until horizon) randomiseGene(candidate, g)
+                    sinceImprove = 0
+                } else {
+                    System.arraycopy(genome, 0, candidate, 0, genomeLen)
+                    mutate(candidate)
+                }
+                val sc = evalGenome(s, rt, candidate)
+                evals++
+                if (sc >= best) {
+                    if (sc > best) sinceImprove = 0 else sinceImprove++
+                    best = sc
+                    val tmp = genome; genome = candidate; candidate = tmp
+                } else {
+                    sinceImprove++
+                }
+            }
+            rollouts = evals
+            bestScore = best
+        }
+
+        /** Steady state (mu+1) EA variant of [search]. */
+        fun searchPop(gameState: GameState, p: GameParams) {
+            val s = ensureSim(gameState, p)
+            s.loadState(gameState)
+            val rt = root!!
+            s.save(rt)
+
+            var P = popG
+            if (P == null || !haveGenome) {
+                P = Array(pop) { IntArray(genomeLen) }
+                popS = DoubleArray(pop)
+                for (k in 0 until pop) for (g in 0 until horizon) randomiseGene(P[k], g)
+                popG = P
+                haveGenome = true
             } else {
-                if (v <= tgtVal[TGT_RANKS - 1]) continue
-                pos = TGT_RANKS - 1
+                for (k in 0 until pop) {
+                    System.arraycopy(P[k], GENE_SIZE, P[k], 0, genomeLen - GENE_SIZE)
+                    randomiseGene(P[k], horizon - 1)
+                }
             }
-            while (pos > 0 && tgtVal[pos - 1] < v) {
-                tgtVal[pos] = tgtVal[pos - 1]; tgtIdx[pos] = tgtIdx[pos - 1]; tgtDef[pos] = tgtDef[pos - 1]; pos--
-            }
-            tgtVal[pos] = v; tgtIdx[pos] = j; tgtDef[pos] = defence
-        }
-        return cnt
-    }
+            var evals = 0
+            for (k in 0 until pop) { popS[k] = evalGenome(s, rt, P[k]); evals++ }
 
-    // ---- opponent model ------------------------------------------------------
-
-    /** GreedyHeuristicAgent, expressed over the flat arrays. Returns false for do-nothing. */
-    private fun greedyAction(s: FastSim, who: Int): Boolean {
-        val n = s.n
-        var src = -1
-        var srcShips = -1.0
-        for (i in 0 until n) {
-            if (s.owner[i] != who || s.tDest[i] >= 0) continue
-            val v = s.ships[i]
-            if (v > 10.0 && v > srcShips) {
-                srcShips = v; src = i
+            val fixed = fixedRollouts
+            while (if (fixed > 0) evals < fixed else System.nanoTime() < deadlineNanos) {
+                val parent = rng.nextInt(pop)
+                System.arraycopy(P[parent], 0, candidate, 0, genomeLen)
+                mutate(candidate)
+                val sc = evalGenome(s, rt, candidate)
+                evals++
+                var worst = 0
+                for (k in 1 until pop) if (popS[k] < popS[worst]) worst = k
+                if (sc >= popS[worst]) {
+                    System.arraycopy(candidate, 0, P[worst], 0, genomeLen)
+                    popS[worst] = sc
+                }
             }
+            var bi = 0
+            for (k in 1 until pop) if (popS[k] > popS[bi]) bi = k
+            System.arraycopy(P[bi], 0, genome, 0, genomeLen)
+            rollouts = evals
+            bestScore = popS[bi]
         }
-        if (src < 0) return false
-        val base = src * n
-        var best = -1
-        var bestScore = Double.MAX_VALUE
-        for (j in 0 until n) {
-            if (s.owner[j] == who) continue
-            val strength = if (s.owner[j] == FastSim.NEUTRAL) s.ships[j] else s.ships[j] * 1.5
-            val score = strength + s.dist[base + j] - 2.0 * s.growth[j]
-            if (score < bestScore) {
-                bestScore = score; best = j
-            }
-        }
-        if (best < 0) return false
-        val estimatedDefence = s.ships[best] + s.growth[best] * (s.dist[base + best] / params.transporterSpeed)
-        if (srcShips <= estimatedDefence) return false
-        oppSrc = src
-        oppDst = best
-        oppNum = srcShips / 2.0
-        return true
-    }
 
-    /**
-     * Default policy used for our own side in the rollout tail (and as a fallback).
-     * Strongest free planet, target chosen by growth value per unit of
-     * (regrowth-compensated required ships x travel time), and we send exactly the
-     * required ships so the source keeps the surplus as a reserve.
-     * Fills decSrc/decDst/decNum. Returns false for do-nothing.
-     */
-    private fun tailAction(s: FastSim, who: Int): Boolean {
-        val n = s.n
-        var src = -1
-        var srcShips = 2.0
-        for (i in 0 until n) {
-            if (s.owner[i] != who || s.tDest[i] >= 0) continue
-            val v = s.ships[i]
-            if (v > srcShips) {
-                srcShips = v; src = i
+        /** Warm-up variant: never touches the clock and never keeps state. */
+        fun searchFixed(gameState: GameState, n: Int) {
+            val s = sim ?: return
+            s.loadState(gameState)
+            val rt = root!!
+            s.save(rt)
+            for (g in 0 until horizon) randomiseGene(genome, g)
+            var best = evalGenome(s, rt, genome)
+            var evals = 1
+            while (evals < n) {
+                System.arraycopy(genome, 0, candidate, 0, genomeLen)
+                mutate(candidate)
+                val sc = evalGenome(s, rt, candidate)
+                evals++
+                if (sc >= best) {
+                    best = sc
+                    val tmp = genome; genome = candidate; candidate = tmp
+                }
             }
         }
-        if (src < 0) return false
-        val base = src * n
-        var best = -1
-        var bestScore = 0.0
-        var bestReq = 0.0
-        for (j in 0 until n) {
-            if (j == src || s.owner[j] == who) continue
-            if (!s.landsInTime(src, j)) continue
-            val ticks = s.arriveTicks[base + j]
-            val req = s.ships[j] + 1.0 + if (s.owner[j] == FastSim.NEUTRAL) 0.0 else s.growth[j] * ticks
-            if (req >= srcShips) continue
-            val score = (s.growth[j] * 1000.0 + 1.0) / ((req + 2.0) * (ticks + 8.0))
-            if (score > bestScore) {
-                bestScore = score; best = j; bestReq = req
+
+        // ---- genome helpers --------------------------------------------------
+
+        fun randomiseGene(g: IntArray, idx: Int) {
+            val b = idx * GENE_SIZE
+            g[b] = rng.nextInt(srcValues)
+            g[b + 1] = rng.nextInt(tgtValues)
+            g[b + 2] = rng.nextInt(FRACS.size)
+        }
+
+        fun randomiseLocus(g: IntArray, locus: Int) {
+            when (locus % GENE_SIZE) {
+                0 -> g[locus] = rng.nextInt(srcValues)
+                1 -> g[locus] = rng.nextInt(tgtValues)
+                else -> g[locus] = rng.nextInt(FRACS.size)
             }
         }
-        if (best < 0) return false
-        decSrc = src
-        decDst = best
-        decNum = bestReq
-        return true
-    }
 
-    // ---- rollout -------------------------------------------------------------
+        fun mutate(g: IntArray) {
+            // always change at least one locus so a candidate is never a pure copy
+            val forced = rng.nextInt(genomeLen)
+            randomiseLocus(g, forced)
+            for (i in 0 until genomeLen) {
+                if (i != forced && rng.nextDouble() < probMutation) randomiseLocus(g, i)
+            }
+        }
 
-    /**
-     * A rollout is: `horizon` evolved genes (one every [macroTicks] ticks), then a
-     * heuristic-policy tail of [tailTicks] ticks for both players. The tail is what
-     * buys deep lookahead cheaply - only the opening decisions are searched, the
-     * continuation is played out by a fixed policy, MCTS-playout style.
-     */
-    private fun rollout(s: FastSim, rt: FastSim.Snapshot, g: IntArray): Double {
-        s.restore(rt)
-        var value = 0.0
-        var w = 1.0
-        var prev = s.evaluate(me, gwEff, planetWeight, transitWeight)
-        val geneTicks = horizon * macroTicks
-        val total = geneTicks + tailTicks
-        var t = 0
-        var gene = 0
-        while (t < total) {
-            var mySrc = -1
-            var myDst = -1
-            var myNum = 0.0
-            if (t < geneTicks) {
-                if (t % macroTicks == 0) {
-                    if (decodeGene(s, me, g, gene)) {
-                        mySrc = decSrc; myDst = decDst; myNum = decNum
+        // ---- decoding --------------------------------------------------------
+
+        /** Fills decSrc/decDst/decNum for gene [geneIdx]; returns false for "no action". */
+        fun decodeGene(s: FastSim, who: Int, g: IntArray, geneIdx: Int): Boolean {
+            val b = geneIdx * GENE_SIZE
+            val srcRank = g[b]
+            if (srcRank == wait) return false
+            val nSrc = selectSources(s, who)
+            if (nSrc == 0) return false
+            val src = srcIdx[if (srcRank < nSrc) srcRank else nSrc - 1]
+            val tRank = g[b + 1]
+            if (reinforce && tRank == tgtRanks && reinforceTarget(s, who, src)) return true
+            val nTgt = selectTargets(s, who, src)
+            if (nTgt == 0) return false
+            val slot = if (tRank < nTgt) tRank else nTgt - 1
+            val dst = tgtIdx[slot]
+            val avail = s.ships[src]
+            val fr = FRACS[g[b + 2]]
+            var num = if (fr > 0.0) {
+                avail * fr
+            } else {
+                // "just enough": defence plus a small margin, capped at what we have
+                val need = tgtDef[slot] + 1.0
+                if (need >= avail) avail else need
+            }
+            if (num <= 0.0) return false
+            if (num > avail) num = avail
+            decSrc = src
+            decDst = dst
+            decNum = num
+            return true
+        }
+
+        /**
+         * "Reinforce" decode: pick the planet of ours that is worst off against fleets already
+         * in flight and send it just enough ships to survive them. Fills decSrc/decDst/decNum.
+         * Returns false when nothing of ours is actually threatened, in which case the caller
+         * falls back to a normal attack target.
+         */
+        fun reinforceTarget(s: FastSim, who: Int, src: Int): Boolean {
+            val n = s.n
+            val other = 3 - who
+            var anyThreat = false
+            java.util.Arrays.fill(incoming, 0.0)
+            for (i in 0 until n) {
+                val d = s.tDest[i]
+                if (d < 0) continue
+                if (s.tOwner[i] == other) { incoming[d] += s.tShips[i]; anyThreat = true }
+                else incoming[d] -= s.tShips[i]
+            }
+            if (!anyThreat) return false
+            val base = src * n
+            var best = -1
+            var bestDeficit = 0.0
+            for (j in 0 until n) {
+                if (j == src || s.owner[j] != who) continue
+                val inc = incoming[j]
+                if (inc <= 0.0) continue
+                if (!s.landsInTime(src, j)) continue
+                val eta = s.arriveTicks[base + j]
+                val deficit = inc - (s.ships[j] + s.growth[j] * eta)
+                if (deficit > bestDeficit) { bestDeficit = deficit; best = j }
+            }
+            if (best < 0) return false
+            val avail = s.ships[src]
+            var num = bestDeficit + 1.0
+            if (num > avail) num = avail
+            if (num <= 0.0) return false
+            decSrc = src
+            decDst = best
+            decNum = num
+            return true
+        }
+
+        /** Top-[srcRanks] owned planets with a free transporter, ranked by garrison size. */
+        fun selectSources(s: FastSim, who: Int): Int {
+            var cnt = 0
+            val n = s.n
+            for (i in 0 until n) {
+                if (s.owner[i] != who || s.tDest[i] >= 0) continue
+                val v = s.ships[i]
+                if (v <= 0.0) continue
+                var pos: Int
+                if (cnt < srcRanks) {
+                    pos = cnt; cnt++
+                } else {
+                    if (v <= srcVal[srcRanks - 1]) continue
+                    pos = srcRanks - 1
+                }
+                while (pos > 0 && srcVal[pos - 1] < v) {
+                    srcVal[pos] = srcVal[pos - 1]; srcIdx[pos] = srcIdx[pos - 1]; pos--
+                }
+                srcVal[pos] = v; srcIdx[pos] = i
+            }
+            return cnt
+        }
+
+        /**
+         * Top-[tgtRanks] planets not owned by [who], ranked by
+         * growth value per unit of (defence x travel time).
+         */
+        fun selectTargets(s: FastSim, who: Int, src: Int): Int {
+            var cnt = 0
+            val n = s.n
+            val base = src * n
+            for (j in 0 until n) {
+                if (j == src) continue
+                val o = s.owner[j]
+                if (o == who) continue
+                // never launch ships that cannot land before the game ends: they are lost
+                if (!s.landsInTime(src, j)) continue
+                val ticks = s.arriveTicks[base + j]
+                val defence = if (o == FastSim.NEUTRAL) s.ships[j] else s.ships[j] + s.growth[j] * ticks
+                val v = (s.growth[j] * 1000.0 + 1.0) / ((defence + 2.0) * (ticks + 8.0))
+                var pos: Int
+                if (cnt < tgtRanks) {
+                    pos = cnt; cnt++
+                } else {
+                    if (v <= tgtVal[tgtRanks - 1]) continue
+                    pos = tgtRanks - 1
+                }
+                while (pos > 0 && tgtVal[pos - 1] < v) {
+                    tgtVal[pos] = tgtVal[pos - 1]; tgtIdx[pos] = tgtIdx[pos - 1]; tgtDef[pos] = tgtDef[pos - 1]; pos--
+                }
+                tgtVal[pos] = v; tgtIdx[pos] = j; tgtDef[pos] = defence
+            }
+            return cnt
+        }
+
+        // ---- opponent models -------------------------------------------------
+
+        /** Dispatches to the requested opponent policy. Fills oppSrc/oppDst/oppNum. */
+        fun oppAction(s: FastSim, who: Int, code: Int): Boolean = when (code) {
+            OPP_GREEDY -> greedyAction(s, who)
+            OPP_TAIL -> {
+                val ok = tailAction(s, who)
+                if (ok) { oppSrc = decSrc; oppDst = decDst; oppNum = decNum }
+                ok
+            }
+            OPP_TITANS -> titansAction(s, who)
+            OPP_DEFEND -> defendAction(s, who)
+            else -> false
+        }
+
+        /** GreedyHeuristicAgent, expressed over the flat arrays. Returns false for do-nothing. */
+        fun greedyAction(s: FastSim, who: Int): Boolean {
+            val n = s.n
+            var src = -1
+            var srcShips = -1.0
+            for (i in 0 until n) {
+                if (s.owner[i] != who || s.tDest[i] >= 0) continue
+                val v = s.ships[i]
+                if (v > 10.0 && v > srcShips) {
+                    srcShips = v; src = i
+                }
+            }
+            if (src < 0) return false
+            val base = src * n
+            var best = -1
+            var bestScore = Double.MAX_VALUE
+            for (j in 0 until n) {
+                if (s.owner[j] == who) continue
+                val strength = if (s.owner[j] == FastSim.NEUTRAL) s.ships[j] else s.ships[j] * 1.5
+                val score = strength + s.dist[base + j] - 2.0 * s.growth[j]
+                if (score < bestScore) {
+                    bestScore = score; best = j
+                }
+            }
+            if (best < 0) return false
+            val estimatedDefence = s.ships[best] + s.growth[best] * (s.dist[base + best] / params.transporterSpeed)
+            if (srcShips <= estimatedDefence) return false
+            oppSrc = src
+            oppDst = best
+            oppNum = srcShips / 2.0
+            return true
+        }
+
+        /**
+         * TeamTitans-family heuristic (see ours.sparring.TitansHeuristicAgent, which is a port of
+         * their published V1 StrategicHeuristicAgent), expressed over the flat arrays.
+         *
+         * The published agent scans every (source, target) pair, which is O(n^2) per simulated
+         * tick and far too slow to run inside a rollout. We keep their target scoring verbatim
+         * but only consider the strongest launch-capable source, which is what their scoring
+         * picks the overwhelming majority of the time anyway (their efficiency term is divided
+         * by 50, so it rarely overturns the growth/distance terms).
+         */
+        fun titansAction(s: FastSim, who: Int): Boolean {
+            val n = s.n
+            val other = 3 - who
+            var src = -1
+            var srcShips = 1.0
+            for (i in 0 until n) {
+                if (s.owner[i] != who || s.tDest[i] >= 0) continue
+                val v = s.ships[i]
+                if (v > srcShips) { srcShips = v; src = i }
+            }
+            if (src < 0) return false
+            val base = src * n
+
+            // nearest-enemy distance per target is their "threat" term; precompute lazily
+            var best = -1
+            var bestScore = -Double.MAX_VALUE
+            var bestReq = 0.0
+            for (j in 0 until n) {
+                if (j == src) continue
+                val o = s.owner[j]
+                if (o == who) continue
+                val travel = s.dist[base + j] / params.transporterSpeed
+                val req = if (o == FastSim.NEUTRAL) s.ships[j] + 1.0
+                else s.ships[j] + 1.0 + s.growth[j] * travel
+                if (srcShips < req * 1.1 || srcShips - req < 5.0) continue
+                var score = s.growth[j] * 3.0
+                score -= s.dist[base + j] / 100.0 * 2.0
+                score -= req / 50.0
+                if (o == other) {
+                    score += s.growth[j] * 1.5
+                    if (s.growth[j] > 0.075) score += 2.0
+                } else {
+                    if (s.growth[j] > 0.05) score += s.growth[j] * 10.0
+                }
+                var closestEnemy = Double.MAX_VALUE
+                val bj = j * n
+                for (k in 0 until n) {
+                    if (s.owner[k] != other) continue
+                    val d = s.dist[bj + k]
+                    if (d < closestEnemy) closestEnemy = d
+                }
+                if (closestEnemy < 150.0) score += (200.0 - closestEnemy) / 50.0 * 1.5
+                if (score > bestScore) { bestScore = score; best = j; bestReq = req }
+            }
+            if (best < 0) return false
+            oppSrc = src
+            oppDst = best
+            oppNum = bestReq
+            return true
+        }
+
+        /**
+         * Reactive defender: if one of [who]'s planets is about to be lost to fleets already in
+         * flight, reinforce it from the nearest planet that can get there in time with enough
+         * ships. Otherwise fall back to the tail policy. This is the model that a passive or
+         * greedy opponent model most badly mis-predicts - it is what makes an "obvious" capture
+         * of a defended planet not actually work.
+         */
+        fun defendAction(s: FastSim, who: Int): Boolean {
+            val n = s.n
+            val other = 3 - who
+            java.util.Arrays.fill(incoming, 0.0)
+            var anyThreat = false
+            for (i in 0 until n) {
+                val d = s.tDest[i]
+                if (d < 0) continue
+                if (s.tOwner[i] == other) { incoming[d] += s.tShips[i]; anyThreat = true }
+                else incoming[d] -= s.tShips[i]
+            }
+            if (anyThreat) {
+                var worst = -1
+                var worstDeficit = 0.0
+                for (j in 0 until n) {
+                    if (s.owner[j] != who) continue
+                    val inc = incoming[j]
+                    if (inc <= 0.0) continue
+                    // rough arrival horizon: use the mean remaining flight time of the threats
+                    val deficit = inc - s.ships[j]
+                    if (deficit > worstDeficit) { worstDeficit = deficit; worst = j }
+                }
+                if (worst >= 0) {
+                    var src = -1
+                    var bestCost = Double.MAX_VALUE
+                    for (i in 0 until n) {
+                        if (i == worst || s.owner[i] != who || s.tDest[i] >= 0) continue
+                        if (s.ships[i] <= worstDeficit + 1.0) continue
+                        val t = s.arriveTicks[i * n + worst]
+                        if (t >= FastSim.NEVER) continue
+                        val cost = t.toDouble()
+                        if (cost < bestCost) { bestCost = cost; src = i }
                     }
-                    gene++
+                    if (src >= 0) {
+                        oppSrc = src
+                        oppDst = worst
+                        oppNum = worstDeficit + 1.0
+                        return true
+                    }
                 }
-            } else if (tailAction(s, me)) {
-                mySrc = decSrc; myDst = decDst; myNum = decNum
             }
-            var os = -1
-            var od = -1
-            var on = 0.0
-            if (useOpponentModel && t % oppPeriod == 0 && greedyAction(s, opp)) {
-                os = oppSrc; od = oppDst; on = oppNum
-            }
-            s.stepAs(me, mySrc, myDst, myNum, os, od, on)
-            t++
-            if (t % evalPeriod == 0 || t == total) {
-                val e = s.evaluate(me, gwEff, planetWeight, transitWeight)
-                value += w * (e - prev)
-                prev = e
-                w *= discount
-            }
-            if (s.isTerminal()) {
-                var hasMe = false
-                var hasOpp = false
-                for (i in 0 until s.n) {
-                    if (s.owner[i] == me) hasMe = true else if (s.owner[i] == opp) hasOpp = true
-                }
-                if (!hasOpp && hasMe) value += 100000.0
-                else if (!hasMe) value -= 100000.0
-                break
-            }
+            val ok = tailAction(s, who)
+            if (ok) { oppSrc = decSrc; oppDst = decDst; oppNum = decNum }
+            return ok
         }
-        return value
+
+        /**
+         * Default policy used for our own side in the rollout tail (and as a fallback).
+         * Strongest free planet, target chosen by growth value per unit of
+         * (regrowth-compensated required ships x travel time), and we send exactly the
+         * required ships so the source keeps the surplus as a reserve.
+         * Fills decSrc/decDst/decNum. Returns false for do-nothing.
+         */
+        /** Policy played for our own side during the tail; see [myTail]. */
+        fun myTailPolicy(s: FastSim, who: Int): Boolean {
+            if (!myTailDefends) return tailAction(s, who)
+            // reuse the reactive defender, but it writes oppSrc/... so copy across
+            val ok = defendAction(s, who)
+            if (ok) { decSrc = oppSrc; decDst = oppDst; decNum = oppNum }
+            return ok
+        }
+
+        fun tailAction(s: FastSim, who: Int): Boolean {
+            val n = s.n
+            var src = -1
+            var srcShips = 2.0
+            for (i in 0 until n) {
+                if (s.owner[i] != who || s.tDest[i] >= 0) continue
+                val v = s.ships[i]
+                if (v > srcShips) {
+                    srcShips = v; src = i
+                }
+            }
+            if (src < 0) return false
+            val base = src * n
+            var best = -1
+            var bestScore = 0.0
+            var bestReq = 0.0
+            for (j in 0 until n) {
+                if (j == src || s.owner[j] == who) continue
+                if (!s.landsInTime(src, j)) continue
+                val ticks = s.arriveTicks[base + j]
+                val req = s.ships[j] + 1.0 + if (s.owner[j] == FastSim.NEUTRAL) 0.0 else s.growth[j] * ticks
+                if (req >= srcShips) continue
+                val score = (s.growth[j] * 1000.0 + 1.0) / ((req + 2.0) * (ticks + 8.0))
+                if (score > bestScore) {
+                    bestScore = score; best = j; bestReq = req
+                }
+            }
+            if (best < 0) return false
+            decSrc = src
+            decDst = best
+            decNum = bestReq
+            return true
+        }
+
+        // ---- rollout ---------------------------------------------------------
+
+        /** Score of a genome, aggregated over every configured opponent model. */
+        fun evalGenome(s: FastSim, rt: FastSim.Snapshot, g: IntArray): Double {
+            if (oppCodes.size == 1) return rollout(s, rt, g, oppCodes[0])
+            var acc = if (oppAggMin) Double.MAX_VALUE else 0.0
+            for (c in oppCodes) {
+                val v = rollout(s, rt, g, c)
+                if (oppAggMin) { if (v < acc) acc = v } else acc += v
+            }
+            return if (oppAggMin) acc else acc / oppCodes.size
+        }
+
+        /**
+         * A rollout is: `horizon` evolved genes (one every [macroTicks] ticks), then a
+         * heuristic-policy tail of [tailTicks] ticks for both players. The tail is what
+         * buys deep lookahead cheaply - only the opening decisions are searched, the
+         * continuation is played out by a fixed policy, MCTS-playout style.
+         */
+        fun rollout(s: FastSim, rt: FastSim.Snapshot, g: IntArray, oppCode: Int): Double {
+            s.restore(rt)
+            var value = 0.0
+            var w = 1.0
+            var prev = s.evaluate(me, gwEff, planetWeight, transitWeight)
+            val geneTicks = horizon * macroTicks
+            val total = geneTicks + tailTicks
+            var t = 0
+            var gene = 0
+            while (t < total) {
+                var mySrc = -1
+                var myDst = -1
+                var myNum = 0.0
+                if (t < geneTicks) {
+                    if (t % macroTicks == 0) {
+                        if (decodeGene(s, me, g, gene)) {
+                            mySrc = decSrc; myDst = decDst; myNum = decNum
+                        }
+                        gene++
+                    }
+                } else if (myTailPolicy(s, me)) {
+                    mySrc = decSrc; myDst = decDst; myNum = decNum
+                }
+                var os = -1
+                var od = -1
+                var on = 0.0
+                if (oppCode != OPP_NONE && t % oppPeriod == 0 && oppAction(s, opp, oppCode)) {
+                    os = oppSrc; od = oppDst; on = oppNum
+                }
+                s.stepAs(me, mySrc, myDst, myNum, os, od, on)
+                t++
+                if (t % evalPeriod == 0 || t == total) {
+                    val e = s.evaluate(me, gwEff, planetWeight, transitWeight)
+                    value += w * (e - prev)
+                    prev = e
+                    w *= discount
+                }
+                if (s.isTerminal()) {
+                    var hasMe = false
+                    var hasOpp = false
+                    for (i in 0 until s.n) {
+                        if (s.owner[i] == me) hasMe = true else if (s.owner[i] == opp) hasOpp = true
+                    }
+                    if (!hasOpp && hasMe) value += 100000.0
+                    else if (!hasMe) value -= 100000.0
+                    break
+                }
+            }
+            return value
+        }
     }
 }

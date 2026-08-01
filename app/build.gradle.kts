@@ -106,6 +106,18 @@ tasks.register<JavaExec>("runQuickEval") {
     args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
 }
 
+tasks.register<JavaExec>("runExp") {
+    // Charmeleon experiment driver: see ours/RunExp.kt
+    mainClass.set("ours.RunExpKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) })
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+    systemProperty("pw.conc", project.findProperty("conc")?.toString() ?: "")
+    systemProperty("pw.seed", project.findProperty("seed")?.toString() ?: "")
+    maxHeapSize = "4g"
+}
+
 tasks.register<JavaExec>("runRemotePairEvaluation") {
     // Kotlin entry point above
     mainClass.set("games.planetwars.runners.RunRemotePairEvaluationKt")
