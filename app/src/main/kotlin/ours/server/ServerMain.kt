@@ -4,29 +4,57 @@ import games.planetwars.agents.PlanetWarsAgent
 import ours.RheaAgent
 
 /**
- * League-safe time budget for the served [RheaAgent], in milliseconds.
+ * Time-management configuration for the served agent, all env-var overridable so the same
+ * image can be re-tuned without a rebuild. See [TwoPhaseRheaAgent] for what the two phases
+ * are and how they are told apart.
  *
- * Defaults to 35ms, comfortably under the 40ms qualifier gate (intel.md A.9);
- * raise it (e.g. towards ~150-190ms, see A.4's P1/P2 asymmetry note) once we're
- * admitted and want to spend closer to the league's 200ms budget. Configured via
- * the AGENT_BUDGET_MS environment variable so the same image can be re-tuned
- * without a rebuild.
+ *  - `AGENT_BUDGET_MS`         internal budget for qualifier-regime games (default 35, safely
+ *                              under the 40 ms admission timeout of intel.md A.9).
+ *  - `AGENT_LEAGUE_BUDGET_MS`  internal budget once we are demonstrably in the 200 ms league
+ *                              (default 150; with safetyFraction 0.85 that is a 127 ms search
+ *                              deadline, plus the ~28 ms of serialisation/transport measured on
+ *                              the league host = ~155 ms wall, i.e. 45 ms of headroom under 200).
+ *  - `AGENT_RAMP_AFTER_GAMES`  how many games this JVM plays cautiously before ramping
+ *                              (default 12 = exactly one qualifier session).
+ *  - `AGENT_QUAL_MAX_TICKS`    a game with maxTicks below this is treated as a qualifier game
+ *                              (default 2000: the qualifier uses 1000, the league always 2000).
+ *  - `AGENT_THREADS` / `AGENT_EPOCHS`  parallel island search, off by default (EXPERIMENTS.md
+ *                              section 11 - it did not clear its gate).
  */
-private fun leagueSafeBudgetMs(): Long =
-    System.getenv("AGENT_BUDGET_MS")?.toLongOrNull() ?: 35L
+private fun envLong(name: String, dflt: Long): Long = System.getenv(name)?.toLongOrNull() ?: dflt
+private fun envInt(name: String, dflt: Int): Int = System.getenv(name)?.toIntOrNull() ?: dflt
+
+private fun qualifierBudgetMs(): Long = envLong("AGENT_BUDGET_MS", 35L)
+private fun leagueBudgetMs(): Long = envLong("AGENT_LEAGUE_BUDGET_MS", 150L)
+private fun rampAfterGames(): Int = envInt("AGENT_RAMP_AFTER_GAMES", 12)
+private fun qualMaxTicks(): Int = envInt("AGENT_QUAL_MAX_TICKS", 2000)
+private fun searchThreads(): Int = envInt("AGENT_THREADS", 1)
+private fun searchEpochs(): Int = envInt("AGENT_EPOCHS", 1)
+
+/** Builds the competition agent with its session-level time management attached. */
+fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
+    inner = RheaAgent.incineroar(
+        timeBudgetMillis = qualifierBudgetMs(),
+        threads = searchThreads(),
+        epochs = searchEpochs(),
+    ),
+    qualifierBudgetMs = qualifierBudgetMs(),
+    leagueBudgetMs = leagueBudgetMs(),
+    rampAfterGames = rampAfterGames(),
+    qualMaxTicksBelow = qualMaxTicks(),
+)
 
 /**
- * Zero-arg wrapper around [RheaAgent] so it can be instantiated by reflection
- * (`agentClass.createInstance()`) inside [QuietGameAgentServer], which requires
- * a class with no required constructor arguments. It delegates every
- * [PlanetWarsAgent] method straight through to a real RheaAgent instance.
+ * Zero-arg wrapper so the agent can be instantiated by reflection
+ * (`agentClass.createInstance()`) inside [QuietGameAgentServer], which requires a class with no
+ * required constructor arguments. It delegates every [PlanetWarsAgent] method straight through.
  *
- * The instance is built by [RheaAgent.torracat], which is the verified competition
- * configuration - see EXPERIMENTS.md. RheaAgent's own constructor defaults still
- * reproduce the previous agent (Litten) so the experiments stay reproducible, so the
- * choice of configuration has to be made explicitly here.
+ * The instance is [RheaAgent.incineroar] - the verified competition configuration, see
+ * EXPERIMENTS.md - wrapped in [TwoPhaseRheaAgent] for the qualifier/league budget split.
+ * RheaAgent's own constructor defaults still reproduce the original agent (Litten) so the
+ * experiments stay reproducible, so the choice of configuration is made explicitly here.
  */
-class LeagueRheaAgent : PlanetWarsAgent by RheaAgent.torracat(timeBudgetMillis = leagueSafeBudgetMs())
+class LeagueRheaAgent : PlanetWarsAgent by buildLeagueAgent()
 
 /**
  * Competition entry point: serves [RheaAgent] (via [LeagueRheaAgent]) over the
@@ -35,7 +63,11 @@ class LeagueRheaAgent : PlanetWarsAgent by RheaAgent.torracat(timeBudgetMillis =
  */
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
-    println("Budget: AGENT_BUDGET_MS=${leagueSafeBudgetMs()}ms")
+    println(
+        "Budget: qualifier=${qualifierBudgetMs()}ms league=${leagueBudgetMs()}ms " +
+            "rampAfterGames=${rampAfterGames()} qualMaxTicksBelow=${qualMaxTicks()} " +
+            "threads=${searchThreads()} epochs=${searchEpochs()}"
+    )
     val server = QuietGameAgentServer(port = port, agentClass = LeagueRheaAgent::class)
     server.start(wait = true)
 }

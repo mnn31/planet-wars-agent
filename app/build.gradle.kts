@@ -137,6 +137,17 @@ tasks.register<JavaExec>("runOursServer") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
 
+tasks.register<JavaExec>("runServerBench") {
+    // Serving-path measurement harness: see ours/server/ServerBench.kt
+    //   -Pargs="overhead [10/20/30] [moves]"   round-trip latency with a zero-cost agent
+    //   -Pargs="session  [games] [ticks]"      two-phase budget verification over a session
+    mainClass.set("ours.server.ServerBenchKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+}
+
 tasks.register<JavaExec>("runSmokeTest") {
     // CI/local Docker smoke test: connects a RemoteAgent to a already-running
     // served agent (see ours/server/ServerMain.kt + ours/server/SmokeTestClient.kt)

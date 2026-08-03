@@ -43,8 +43,28 @@ EXPOSE 8080
 # Explicit main class (ours.server.ServerMain) rather than relying on the jar's
 # manifest Main-Class, which app/build.gradle.kts points at
 # client_server.MultiRTSServer for every Jar task. ServerMain starts our
-# QuietGameAgentServer (no per-frame logging) serving RheaAgent, with the search
-# time budget controlled by AGENT_BUDGET_MS (default 35ms, safe under the 40ms
-# qualifier gate; raise later for league play without rebuilding the image).
+# QuietGameAgentServer (no per-frame logging) serving RheaAgent behind
+# TwoPhaseRheaAgent, which picks the per-move budget per game:
+#
+#   AGENT_BUDGET_MS         35ms  - qualifier regime. The admission run
+#                                   (runners/EvaluateAgent.kt) enforces a 40ms
+#                                   per-move timeout, so this must stay under it.
+#   AGENT_LEAGUE_BUDGET_MS  150ms - league regime. The league runs at 200ms/move;
+#                                   150ms internal = a 127ms search deadline with
+#                                   safetyFraction 0.85, leaving headroom for host
+#                                   contention (see EXPERIMENTS.md section 9-10).
+#   AGENT_RAMP_AFTER_GAMES  12    - games played cautiously before ramping. 12 is
+#                                   exactly one qualifier session, and the counter
+#                                   is process-global so a league container ramps
+#                                   once and stays ramped.
+#   AGENT_QUAL_MAX_TICKS    2000  - a game with maxTicks below this is qualifier-
+#                                   shaped (the qualifier uses 1000, the league
+#                                   always 2000) and is played at the safe budget.
+#
+# All four are read at startup, so the same image can be re-tuned by changing the
+# container's environment rather than rebuilding.
 ENV AGENT_BUDGET_MS=35
+ENV AGENT_LEAGUE_BUDGET_MS=150
+ENV AGENT_RAMP_AFTER_GAMES=12
+ENV AGENT_QUAL_MAX_TICKS=2000
 ENTRYPOINT ["java", "-cp", "app.jar", "ours.server.ServerMainKt"]

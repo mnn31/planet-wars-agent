@@ -7,9 +7,13 @@ Deadline: **Aug 30, 2026**.
 
 - [ ] CI green on the submission commit (differential tests + Docker build + websocket smoke test)
 - [ ] Qualifier check locally: `./gradlew runQuickEval -Pargs="40 40 1000 qualifier"` — average must be well above 60%
-- [ ] `AGENT_BUDGET_MS` default in `ours/server/ServerMain.kt` is qualifier-safe (35ms) — league budget raised only via later resubmission once admitted
+- [ ] `AGENT_BUDGET_MS` default in `ours/server/ServerMain.kt` is qualifier-safe (35ms). Since
+      Incineroar the league budget no longer needs a resubmission: `TwoPhaseRheaAgent` ramps to
+      `AGENT_LEAGUE_BUDGET_MS` (150ms) by itself once it sees league-shaped games. Verify with
+      `./gradlew runServerBench -Pargs="session 30 15 20"` — must print SESSION TEST PASSED with
+      games 1-12 at 35ms and 13+ at 150ms
 - [ ] `Dockerfile` at repo root contains literal `EXPOSE 8080` (evaluator greps for it)
-- [ ] Tag the submission commit (Gen 7 version name, e.g. `torracat`)
+- [ ] Tag the submission commit (Gen 7 version name, e.g. `incineroar`)
 
 ## One-time setup (first submission only)
 
@@ -50,7 +54,7 @@ gh issue create -R SimonLucas/planet-wars-rts-submissions \
 
 | Field | Value |
 |---|---|
-| `<AGENT-ID>` | public leaderboard name — Manan picks (candidate: `torracat`; leaderboard shows it as `<id>-<commit8>`) |
+| `<AGENT-ID>` | public leaderboard name — Manan picks (candidate: `incineroar`; leaderboard shows it as `<id>-<commit8>`) |
 | `<COMMIT-SHA>` | full SHA of the tagged submission commit on `main` |
 
 ## After filing

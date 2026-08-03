@@ -63,6 +63,7 @@ data class RheaCfg(
     val opp: String = "greedy",
     val agg: String = "min",
     val threads: Int = 1,
+    val epochs: Int = 1,
     val warmup: Boolean = false,
     val reinforce: Boolean = false,
     val myTail: String = "tail",
@@ -76,7 +77,7 @@ data class RheaCfg(
         probMutation = pmut, restartAfter = restart, oppPeriod = oppPeriod,
         useOpponentModel = opp != "none", safetyFraction = safety, rngSeed = seed,
         srcRanks = src, tgtRanks = tgt, fixedRollouts = fixed, oppModel = opp, oppAgg = agg,
-        threads = threads, warmup = warmup, reinforce = reinforce, myTail = myTail,
+        threads = threads, epochs = epochs, warmup = warmup, reinforce = reinforce, myTail = myTail,
         firstMoveFraction = firstMoveFraction, pop = pop,
     )
 }
@@ -108,6 +109,7 @@ fun parseCfg(spec: String): RheaCfg {
             "opp" -> c.copy(opp = v)
             "agg" -> c.copy(agg = v)
             "threads" -> c.copy(threads = v.toInt())
+            "epochs" -> c.copy(epochs = v.toInt())
             "warmup" -> c.copy(warmup = v.toBoolean())
             "reinforce" -> c.copy(reinforce = v.toBoolean())
             "myTail" -> c.copy(myTail = v)

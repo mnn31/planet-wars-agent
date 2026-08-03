@@ -101,8 +101,24 @@ class RheaAgent(
      * the population's worst member if it beats it.
      */
     val pop: Int = 1,
-    /** number of independent hill climbers run in parallel (1 = single threaded) */
+    /** number of hill climbers run in parallel (1 = single threaded) */
     val threads: Int = 1,
+    /**
+     * Number of migration epochs the per-move budget is split into when [threads] > 1.
+     *
+     * `epochs = 1` is the original design: every worker runs one completely independent hill
+     * climb for the whole move and the best final genome is played. EXPERIMENTS.md section 6.2
+     * measured that at +5 points (not significant) for 3.8x the CPU, and section 6.4 explains
+     * why: independent shallow climbs mostly rediscover the same mediocre plans, whereas the
+     * same CPU spent deepening ONE climb was worth +15 points.
+     *
+     * `epochs > 1` turns the worker pool into a coarse-grained island model: the budget is cut
+     * into `epochs` slices and at each slice boundary the best genome found by any worker is
+     * broadcast to every worker, which then continues mutating it under its own RNG. That is
+     * one lineage sampled `threads`-wide instead of `threads` separate lineages, which is the
+     * shape section 6.4 argued for.
+     */
+    val epochs: Int = 1,
     /**
      * Run a synthetic warm-up search inside prepareToPlayAs (untimed) so the JIT cost and the
      * FastSim travel-table precompute are paid outside the per-move budget. Defaults to false
@@ -145,6 +161,37 @@ class RheaAgent(
             warmup = true,
             firstMoveFraction = 0.6,
             threads = threads,
+        )
+
+        /**
+         * The league-regime competition configuration ("Incineroar").
+         *
+         * Torracat plus exactly one search change: `horizon = 42` instead of 24. The league
+         * runs at 200 ms/move against the qualifier's 40 ms (intel.md A.3 vs A.9), which is
+         * ~3.8x the rollouts, and at that budget a longer searched prefix pays for itself:
+         * measured at 61.0% over 200 mirrored games versus Torracat with both sides at 150 ms,
+         * Wilson 95% CI [54.1%, 67.5%] (EXPERIMENTS.md section 13), with no regression at the
+         * 35 ms qualifier budget (55.5% [48.6%, 62.2%]).
+         *
+         * The *time management* that makes the league budget usable at all is deliberately not
+         * in here - it is session-level state and lives in [ours.server.TwoPhaseRheaAgent], so
+         * that this factory stays a pure statement about search configuration.
+         *
+         * `threads`/`epochs` default to the single-threaded search. The island model of
+         * section 12 is implemented and measured: migration fixes session 1's independent
+         * climbers (40% -> 56% at equal total rollouts) but does not beat one deep climb
+         * significantly, so parallel search is off by default and one argument away.
+         */
+        fun incineroar(timeBudgetMillis: Long, threads: Int = 1, epochs: Int = 1): RheaAgent = RheaAgent(
+            timeBudgetMillis = timeBudgetMillis,
+            horizon = 42,
+            reinforce = true,
+            oppModel = "none",
+            useOpponentModel = false,
+            warmup = true,
+            firstMoveFraction = 0.6,
+            threads = threads,
+            epochs = epochs,
         )
 
         /** last entry is the special "send just enough to take it" option */
@@ -192,8 +239,26 @@ class RheaAgent(
     private var opp = FastSim.P2
 
     private val nWorkers = threads.coerceAtLeast(1)
+    private val nEpochs = epochs.coerceAtLeast(1)
     private val workers: Array<Worker> = Array(nWorkers) { Worker(baseSeed + it * 0x9E3779B97F4A7C15uL.toLong()) }
     private var pool: ExecutorService? = null
+
+    /**
+     * The per-move budget actually in force. Initialised from [timeBudgetMillis] so the
+     * constructor semantics are unchanged, but mutable so that session-level time management
+     * can raise it once we know we are past the 40 ms qualifier and into the 200 ms league
+     * (see [ours.server.TwoPhaseRheaAgent]). Written between games, read once per move.
+     */
+    @Volatile
+    private var budgetMs: Long = timeBudgetMillis
+
+    /** Session-level time management hook. Call between games, never mid-move. */
+    fun setTimeBudgetMillis(ms: Long) {
+        budgetMs = ms.coerceAtLeast(1L)
+    }
+
+    /** The per-move budget currently in force (see [setTimeBudgetMillis]). */
+    fun currentBudgetMillis(): Long = budgetMs
 
     /** growth weight in force for the current move: growthFactor x ticks left after the horizon */
     private var gwEff = 0.0
@@ -206,7 +271,7 @@ class RheaAgent(
     var lastNanos = 0L
         private set
 
-    override fun getAgentType(): String = "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${timeBudgetMillis}ms"
+    override fun getAgentType(): String = "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${budgetMs}ms"
 
     override fun prepareToPlayAs(player: Player, params: GameParams, opponent: String?): String {
         super.prepareToPlayAs(player, params, opponent)
@@ -242,7 +307,8 @@ class RheaAgent(
         val t0 = System.nanoTime()
         val frac = if (movesThisGame == 0) safetyFraction * firstMoveFraction else safetyFraction
         movesThisGame++
-        deadlineNanos = t0 + (timeBudgetMillis * 1_000_000L * frac).toLong()
+        val span = (budgetMs * 1_000_000L * frac).toLong()
+        deadlineNanos = t0 + span
 
         // a planet is worth the ships it will still make before the clock runs out,
         // measured from the end of the rollout; this decays to zero in the endgame
@@ -267,15 +333,30 @@ class RheaAgent(
             val w = workers[0]
             w.search(gameState, params)
             best = w
-        } else {
-            val p = pool ?: Executors.newFixedThreadPool(nWorkers) { r ->
-                Thread(r, "rhea-worker").apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
-            }.also { pool = it }
+        } else if (nEpochs <= 1 || pop > 1) {
+            // original design: fully independent climbers, best final genome played
+            val p = ensurePool()
             val tasks = workers.map { w -> Callable { w.search(gameState, params); 0 } }
             p.invokeAll(tasks)
-            // deterministic tie-break on worker index keeps the choice stable
-            var bi = 0
-            for (i in 1 until nWorkers) if (workers[i].bestScore > workers[bi].bestScore) bi = i
+            best = workers[bestWorkerIndex()]
+        } else {
+            // island model: one lineage, sampled nWorkers-wide, resynchronised nEpochs times
+            val p = ensurePool()
+            p.invokeAll(workers.map { w -> Callable { w.beginMove(gameState, params); 0 } })
+            var bi = bestWorkerIndex()
+            val fixedTotal = fixedRollouts
+            for (e in 1..nEpochs) {
+                // broadcast the incumbent before each epoch after the first
+                if (e > 1) {
+                    val src = workers[bi]
+                    for (i in 0 until nWorkers) if (i != bi) workers[i].adopt(src.genome, src.bestScore)
+                }
+                val epochDeadline = t0 + span * e / nEpochs
+                val epochCap = if (fixedTotal > 0) fixedTotal * e / nEpochs else 0
+                val tasks = workers.map { w -> Callable { w.searchUntil(epochDeadline, epochCap); 0 } }
+                p.invokeAll(tasks)
+                bi = bestWorkerIndex()
+            }
             best = workers[bi]
         }
 
@@ -289,6 +370,17 @@ class RheaAgent(
         } else {
             Action.doNothing()
         }
+    }
+
+    private fun ensurePool(): ExecutorService = pool ?: Executors.newFixedThreadPool(nWorkers) { r ->
+        Thread(r, "rhea-worker").apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
+    }.also { pool = it }
+
+    /** Highest-scoring worker, with a deterministic tie-break on worker index. */
+    private fun bestWorkerIndex(): Int {
+        var bi = 0
+        for (i in 1 until nWorkers) if (workers[i].bestScore > workers[bi].bestScore) bi = i
+        return bi
     }
 
     /** Shuts down the worker pool. Only needed by long-lived experiment drivers. */
@@ -362,9 +454,14 @@ class RheaAgent(
         var popG: Array<IntArray>? = null
         var popS: DoubleArray = DoubleArray(0)
 
-        /** Full search for one move, honouring either the clock or [fixedRollouts]. */
-        fun search(gameState: GameState, p: GameParams) {
-            if (pop > 1) { searchPop(gameState, p); return }
+        /** stall counter, carried across epochs of the same move */
+        var sinceImprove = 0
+
+        /**
+         * Prepare this worker for one move: reload the state, apply the shift buffer to the
+         * incumbent genome, and score it. Leaves the worker ready for [searchUntil].
+         */
+        fun beginMove(gameState: GameState, p: GameParams) {
             val s = ensureSim(gameState, p)
             s.loadState(gameState)
             val rt = root!!
@@ -378,12 +475,21 @@ class RheaAgent(
                 for (g in 0 until horizon) randomiseGene(genome, g)
                 haveGenome = true
             }
+            bestScore = evalGenome(s, rt, genome)
+            rollouts = 1
+            sinceImprove = 0
+        }
 
-            var best = evalGenome(s, rt, genome)
-            var evals = 1
-            var sinceImprove = 0
-            val fixed = fixedRollouts
-            while (if (fixed > 0) evals < fixed else System.nanoTime() < deadlineNanos) {
+        /**
+         * Continue the (1+1) climb until [deadline] nanos, or until [cap] total rollouts on
+         * this move when cap > 0 (the [fixedRollouts] path, which ignores the clock).
+         */
+        fun searchUntil(deadline: Long, cap: Int) {
+            val s = sim!!
+            val rt = root!!
+            var best = bestScore
+            var evals = rollouts
+            while (if (cap > 0) evals < cap else System.nanoTime() < deadline) {
                 if (sinceImprove >= restartAfter) {
                     for (g in 0 until horizon) randomiseGene(candidate, g)
                     sinceImprove = 0
@@ -403,6 +509,21 @@ class RheaAgent(
             }
             rollouts = evals
             bestScore = best
+        }
+
+        /** Island migration: take another worker's incumbent as our own and keep climbing. */
+        fun adopt(g: IntArray, score: Double) {
+            if (score <= bestScore) return
+            System.arraycopy(g, 0, genome, 0, genomeLen)
+            bestScore = score
+            sinceImprove = 0
+        }
+
+        /** Full search for one move, honouring either the clock or [fixedRollouts]. */
+        fun search(gameState: GameState, p: GameParams) {
+            if (pop > 1) { searchPop(gameState, p); return }
+            beginMove(gameState, p)
+            searchUntil(deadlineNanos, fixedRollouts)
         }
 
         /** Steady state (mu+1) EA variant of [search]. */
