@@ -1150,3 +1150,1086 @@ minutes on a confirmation run before spending two hours on a gate. The number th
 be right all along was the *pooled* estimate across all the horizon cells (58.7%), which predicted
 the gate's 61.0% almost exactly, while every individual cell was off by 7-17 points in one
 direction or the other.
+
+---
+
+# EXPERIMENTS — Incineroar → Incineroar-Z ("Malicious Moonshot" session)
+
+Third session. Goal: close the gap to `anti-1` (rank 1, mu = 37.65) from Incineroar (rank 7,
+mu = 30.4). `anti-1` is unobservable — private repo, no public game logs, no papers
+(intel.md B.1) — so it cannot be scouted. The strategy of this session is therefore to
+*become our own adversary*: build counter-agents against our own agent, find what they
+exploit, patch the holes, rebuild the counter-agent, repeat. Plus finish the measured-but-
+unexplored backlog.
+
+## 15. MEASUREMENT ENVIRONMENT (session 3) — read before trusting any wall-clock number
+
+**The machine was NOT idle, in the same way session 2's was not.** Throughout this session a
+sibling project held **six `dotnet .../GameRunner.dll` processes** resident at ~99% CPU each
+(`scripts-tribute`, a different competition), i.e. **~6 of the 11 cores were permanently
+unavailable** and load average sat at 10+ before this session started a single game. They were
+not mine to kill. Effective capacity was **~5 cores**, and every run below used `conc <= 5`.
+
+Consequences and how they are handled — the same discipline as section 8b:
+
+- Every screen and every gate in this session is run at **`fixed=<n>` rollouts, not a wall
+  clock**. That is load-immune, per-seed reproducible, and it is what makes the forensics
+  records replayable at all. Wall-clock numbers appear nowhere in this session's conclusions.
+- The chosen regime is **`fixed=2400`**, which section 11 established as ~30% of the league
+  rollout count at 20 planets (150 ms buys ~7935). Survivors are re-confirmed at
+  **`fixed=7900`**, the true league regime, on an independent seed — the protocol section 11.3
+  proved was worth its cost.
+- Measured cost at this regime on this box: **one self-play game ≈ 140 s of CPU**; one game
+  against a cheap heuristic ≈ 70 s. A 200-game self-play gate is therefore ~7.8 CPU-hours,
+  ~1.6 h wall at conc=5. That number sized every decision below.
+
+### Tooling added this session (all in `ours/`, no framework file touched)
+
+| File | What it adds |
+|---|---|
+| `ours/harness/Forensics.kt` | per-game record: full provenance (master seed, pair, swap, every randomised `GameParams` field), outcome, a trajectory sampled every 25 ticks (planets / garrison / owned growth for both sides), and per-agent action statistics (launches split by target ownership, **illegal** actions, do-nothings, transporter-slot lockout ticks). The traced game loop is behaviourally identical to `GameRunner.runGame()`. |
+| `ours/harness/SessionRunner.kt` | a league **pairing**, not a set of independent games: one agent object per side plays N games with alternating seats on deterministic maps. `processGameOver` is deliberately never called, because `GameRunnerCoRoutines` never calls it (intel.md A.11) and adaptation that relied on it would work here and fail in the league. |
+| `ours/sparring/AntiCatAgent.kt` | the counter-agent (section 17). |
+| `RunExp` modes | `forensics`, `vsx`, `vsxsweep`, `exploitsweep`, `session`; opponent specs resolve sparring agents, AntiCat variants and arbitrary Rhea configs. |
+| `expsnap/run.sh` | runs experiments from a **frozen shadow-jar snapshot**. This is not cosmetic: the first forensics attempt was killed after ~10 minutes because recompiling `AntiCatAgent` while it ran would have had the live JVM lazily load the *new* bytecode against the *old* factory. Long runs and source edits now cannot interact. |
+
+### 15.1 Pre-registered protocol for this session
+
+Written **before** any of the results below were seen, because section 11.3 is a documented case
+of this notebook manufacturing a significant cell out of eight screens and section 14 already
+concluded "confirm before you gate".
+
+1. **Regime.** Every cell runs at `fixed=2400` rollouts per move for both sides. Screens differ
+   from gates only in **n**, never in regime — section 11.3's failed replication changed budget
+   *and* seed at once and could not say which broke it. Keeping the regime fixed removes that
+   confound by construction. Cost-changing parameters (`horizon`, `tail`, `macro`) get a rollout
+   count scaled to equal simulated ticks per move, as in sections 3 and 11.
+2. **Screen size** is 15 mirrored pairs = 30 games (Wilson half-width ~±18 points). A cell of
+   this size can rank, it cannot decide. **No cell is promoted on a screen alone.**
+3. **Confirmation** of any promoted change: independent master seed, ≥50 games, before it is
+   allowed into a gate.
+4. **The gate** for Incineroar-Z is the one in the brief: ≥200 mirrored games h2h vs Incineroar
+   at the same regime, Wilson 95% CI excluding 50%, on a seed the change was not selected on,
+   plus no regression on the gauntlet, the qualifier, the differential tests, the websocket
+   smoke test and the two-phase session test.
+5. **AntiCat is a measuring instrument, not a submission.** Its win rate against the *patched*
+   agent versus against the *original* is the primary deliverable of workstream 2 — the size of
+   the exploitable surface we removed — and it is reported even if the h2h gate fails.
+6. Seed discipline: `20260803` for forensics and screens, `555017` for confirmations and the
+   gate. No result computed on one is re-used to justify a decision on the other.
+
+**Pre-registered patch candidates**, listed here before the exploit sweep is run so that the
+ones that fail cannot quietly disappear:
+
+| Candidate | Mechanism it addresses |
+|---|---|
+| `atkMargin` in {2, 4, 6} | E1: `oppModel="none"` makes the "just enough" decode size fleets at `defence+1`; a reactive defender kills them for 2 ships |
+| `defMargin` in {1, 2} | the mirror: `reinforce` sends `deficit+1`, beaten by any attacker who adds anything |
+| `macro` in {2, 3} | forensics-motivated (see 16.2): if the agent is transporter-slot locked most ticks, a 42-gene plan at one gene per tick spends most of its genome on ticks where no action is legal |
+| `adapt=true` (session) | make the margin opponent-conditional instead of fixed, so passive opponents are not paid for |
+| unmeasured backlog: `planetW`, `transitW`, `src`, `tgt`, `evalPeriod`, `discount` 0.90/0.93/0.99 | the cells sessions 1 and 2 never ran |
+
+### 15.2 Amendment to the pre-registration, made mid-session and for a resource reason only
+
+Recorded here at the moment it was made, before the affected cells were run, so it cannot be
+mistaken for a result-driven choice.
+
+Measured throughput during this session was **worse than section 15 assumed**. The neighbouring
+project grew from six to seven resident `dotnet` processes and added a Python job; two
+concurrent experiment JVMs together sustained only ~3.4 cores. At `fixed=2400` a mirrored
+self-play game costs ~200 s of CPU, so a 200-game gate is ~3.3 h of wall clock on its own —
+more than the whole remaining session.
+
+The regime is therefore split by axis, and each axis is internally consistent:
+
+| Axis | Regime | Why |
+|---|---|---|
+| **AntiCat / exploit surface** (sections 17, 19) | `fixed=2400` | the "before" and "after" AntiCat numbers must be directly comparable, and they are the primary deliverable |
+| **self-play screens and the h2h gate** (sections 18, 20) | `fixed=1200` | ~15% of the league rollout count; halves the cost so the gate can actually reach n >= 200 |
+| **confirmation of the final candidate** | `fixed=2400` | one regime-transfer check on the config that is actually promoted, because section 11.3 is this notebook's standing warning about exactly that |
+
+What this costs in credibility is stated plainly: **a change selected at `fixed=1200` has not been
+shown to transfer to the league's ~7900**, and section 11.3 is a documented case in this very
+notebook of a change that did not. The confirmation run is the mitigation, not a cure.
+
+## 16. Workstream 1 — loss forensics on Incineroar
+
+`runExp forensics <pairs> <cfg> <out.tsv> <opponents...>` at `fixed=2400`, seed 20260803,
+Incineroar's exact search configuration (`horizon=42, reinforce=true, opp=none, warmup=true,
+firstMove=0.6`). Every game below is on record with its master seed, pair index, swap index and
+full `GameParams`, so any of them can be replayed exactly with `runExp replay`.
+
+### 16.1 The gauntlet has no resolving power left
+
+| Opponent | W-L | Win rate | Wilson 95% CI |
+|---|---|---|---|
+| TitansHeuristic | 16-0 | 100.0% | [80.6%, 100.0%] |
+| PassivePuncher | 16-0 | 100.0% | [80.6%, 100.0%] |
+| GreedyHeuristic | 16-0 | 100.0% | [80.6%, 100.0%] |
+| **GalacticArmada** | **23-1** | **95.8%** | [79.8%, 99.3%] |
+
+**GalacticArmada was 76.7% at the 40 ms budget in section 13(d); at the league-regime rollout
+count it is 95.8%.** That is a useful independent confirmation that budget buys real strength
+(section 6.3 said the same with a different method), and it is also the end of the gauntlet as an
+instrument: **72 gauntlet games produced exactly one loss.** Any future change to this agent has
+to be measured against itself or against a purpose-built adversary, because the sparring field
+can no longer tell two configurations apart. This is why workstream 2 exists.
+
+### 16.2 What the records actually show — two structural facts, neither previously visible
+
+Both come from statistics that no win-rate measurement could ever have surfaced.
+
+**(a) The agent is transporter-slot locked for roughly two thirds of every game.**
+
+| matchup | mean ticks | ticks with NO free launch slot | idle when a slot *was* free | launches / 1000 ticks | illegal actions |
+|---|---|---|---|---|---|
+| vs TitansHeuristic | 547 | **62.4%** | 25.2% | 285 | 0 |
+| vs PassivePuncher | 517 | **63.0%** | 26.5% | 276 | 0 |
+| vs GreedyHeuristic | 577 | **63.9%** | 25.1% | 276 | 0 |
+| vs GalacticArmada | 647 | **68.2%** | 21.7% | 250 | 0 |
+
+One transporter per planet (`ForwardModel.applyActions`) plus travel times of tens of ticks means
+that on ~2/3 of all ticks **there is no legal launch available to us at all**. The scarce resource
+in this game is not ships and it is not search budget — it is *launch slots*. Two consequences:
+
+1. A wasted launch is far more expensive than its ship cost, because it also removes that planet
+   from play for the whole flight.
+2. `horizon = 42` genes at `macroTicks = 1` spend most of the genome on ticks where `decodeGene`
+   cannot return an action at all (`selectSources` returns 0 and the gene is a no-op). That is a
+   mechanistic argument for testing `macro > 1` — a cell sessions 1 and 2 never ran — and it is
+   how it got onto the pre-registered list in 15.1.
+
+Also worth recording: **zero illegal actions in 96 games.** The action encoder never proposes a
+move the reference model rejects, so nothing is being silently discarded.
+
+**(b) Half of every offensive fleet we launch is repelled.**
+
+Measured directly: a fleet is "offensive" if the planet it lands on was not ours on the tick
+before arrival, and it "succeeds" if the planet is ours on the tick after.
+
+| | fleets landed | succeeded | success rate | ships committed | ships lost on failures |
+|---|---|---|---|---|---|
+| **Incineroar** | 2015 | 1043 | **51.8%** | 10551 | 2492 (**23.6%**) |
+| GalacticArmada | 1884 | 759 | 40.3% | 7929 | 3714 (46.8%) |
+
+**48% of our attacks fail.** This is the direct measurement of the assumption `oppModel = "none"`
+bakes in: the search sizes a capture against the defence it can see and simulates the defender
+doing nothing for the next 202 ticks, so anything the defender actually does turns the attack
+into a loss. Mean fleet size is 5.1 ships, i.e. the search overwhelmingly selects the
+"just enough" (`FRACS = -1.0`) decode, which is exactly the decode with no reinforcement
+allowance.
+
+The honest qualification, which changes what the right fix is: **our failures are cheap in ships**
+(23.6% of committed ships die on failures, versus 46.8% for GalacticArmada) precisely because the
+fleets are small, and a failed attack still removes its own size from the defender's garrison. The
+damage is therefore not primarily attrition — **it is fact (a)**. Each failed attack burns a
+launch slot, the resource we only have on a third of ticks. That reframing is what makes
+"attack less often, with fleets that actually land" a plausible improvement rather than an
+obviously-wasteful one, and it is the mechanism behind the `atkMargin` and `inflight` candidates.
+
+### 16.3 Failure-mode taxonomy
+
+Losses are classified from the sampled trajectory (planets / garrison / owned growth every 25
+ticks, seat-normalised): `early-expansion-deficit` = below 42% of the growth on the board at the
+25% mark; `late-reversal` / `endgame-reversal` = ahead on ships at the 50% / 75% mark and behind
+at the end; `collapse-from-parity` = eliminated despite holding >=45% of board growth at 25%;
+`wire-loss` = final ship totals within 10%.
+
+| Matchup | games | losses | modes |
+|---|---|---|---|
+| TitansHeuristic / PassivePuncher / GreedyHeuristic | 48 | 0 | — |
+| GalacticArmada | 24 | 1 | early-expansion-deficit → eliminated (1) |
+
+The single gauntlet loss is a 30-planet, fast-transporter (4.12) map on which we held **38.4%** of
+the board's growth at the quarter mark against a 59.4% average in the wins, and 34.6% at the half
+mark; we were then eliminated at tick 551. Its behaviour signature is a *more* aggressive game
+than the wins — 312 launches/1000 ticks against 250, 80.8% of them at enemy planets against
+75.9%, and a lower attack success rate (44.5% vs 53.1%) — i.e. over-committing on a big map after
+losing the opening expansion race, which is the taxonomy's `early-expansion-deficit` label doing
+its job. n = 1, so this is a description of one game, not a pattern.
+
+### 15.3 Second amendment — one regime for the whole session
+
+The split of 15.2 did not survive contact either. At `fixed=2400` a *hybrid* AntiCat game (both
+sides searching, plus AntiCat's own O(n^2) analysis) costs ~200 s of CPU, and with the forensics
+job also resident the five-cell ablation was projecting past five hours. It was killed after
+40 minutes with no cell complete and restarted.
+
+**From section 17 onwards every cell in this session runs at `fixed=1200` rollouts per move for
+both sides**, ~15% of the league rollout count, with a single `fixed=2400` transfer check on the
+final promoted configuration. One regime for screens, ablations and the gate; the transfer risk
+is concentrated in one clearly-labelled check instead of being smeared across the session.
+
+## 18. Workstream 3 — cross-game opponent fingerprinting (`ours/SessionAdaptiveAgent.kt`)
+
+Priority 5 of the Incineroar brief, never started in two sessions. intel.md A.11: one agent
+object serves an entire 20-game league pairing, `processGameOver` is never called, and
+`prepareToPlayAs` is the only per-game hook. Nothing in the public field uses this channel and
+nothing in this notebook before now could even see it, because every previous experiment built a
+fresh agent per game.
+
+### 18.1 What is observed and what is done with it
+
+The wrapper diffs consecutive `GameState`s to recover both sides' *actions* — a transporter
+appearing on a planet that had none is a launch, and it carries its own destination and size — and
+accumulates, over the whole pairing:
+
+`oppLaunches`, `oppReinforcements`, `counterDefences` (a reinforcement of a planet **we already
+have a fleet flying at**, taken from the previous state because that is the position they were
+reacting to), `myAttacks`, `oppAggressiveLaunches` (launches at planets we own), and their opening
+tick.
+
+The lever it pulls is the one section 16.2 identified: `RheaAgent.setAttackMargin` /
+`setReinforceMargin`, applied between games from game `adaptFromGame` (default 4) onward. The
+argument for choosing *that* lever is that it is precisely the thing the search cannot learn for
+itself — `oppModel = "none"` means every rollout the agent runs asserts that the defender does
+nothing, so no amount of search can discover that this particular defender does something.
+
+### 18.2 The classifier discriminates, and it is worth showing before any win rate
+
+One session of 6-8 games against each opponent, `adaptVerbose=true`:
+
+| Opponent | response ratio | aggression ratio | classified as | margins set |
+|---|---|---|---|---|
+| PassivePuncher | **0.45** | 0.11 | reactive, not aggressive | attack **4.0**, reinforce 0.0 |
+| GreedyHeuristic | **0.00** | 0.81 | passive, aggressive | attack 0.0, reinforce **2.0** |
+| TitansHeuristic | **0.00** | 0.81 | passive, aggressive | attack 0.0, reinforce **2.0** |
+
+This is the point of doing it adaptively rather than shipping a constant. PassivePuncher answers
+45% of our attacks and a margin is worth paying; GreedyHeuristic answers **none** of them, and
+against it a margin is pure waste — every extra ship sent is a ship not defending or growing.
+A single fixed `atkMargin` cannot be right for both, and the league contains both kinds.
+
+## 17. Workstream 2 — AntiCat, a counter-agent to our own agent
+
+### 17.1 Why this and not more sweeping
+
+Section 16.1 killed the gauntlet as an instrument: 72 games, one loss. Self-play measures whether
+a change is better than the previous version, which is what a gate needs but not what *finds*
+anything. Neither can answer the question this session exists to answer, which is: **what would
+someone who has watched twenty of our league games build, and how much would it cost us?**
+
+`anti-1` cannot be scouted (private repo, no logs, no papers - intel.md B.1), so the only
+available route to its perspective is to take it ourselves. `ours/sparring/AntiCatAgent.kt` is
+allowed to read `ours/RheaAgent.kt` and to know exactly which agent it faces. Everything it
+exploits is a documented property of our own code:
+
+| | Assumption in our agent | Where it comes from | AntiCat's answer |
+|---|---|---|---|
+| **E1** | the defender does nothing for 202 ticks | `oppModel = "none"` (section 4, worth +21 points *against the field*) makes every rollout assume a passive opponent; the `FRACS = -1.0` decode then sizes a fleet at `defence-at-arrival + 1` | reinforce a threatened planet, **but only when the ships spent are fewer than the ships destroyed**. The favourability test is the whole trick - a blanket defender bleeds out, which is why PassivePuncher loses 100-0 |
+| **E2** | the target cannot be reinforced | same source, mirrored | size our own attacks at defence + margin + the largest single reinforcement the defender could still land |
+| **E3** | a planet that has launched can still answer | one transporter per planet (`ForwardModel.applyActions`) | prefer targets whose transporter is already in flight |
+| **E4** | every capture is progress | the evaluation's growth term is `growthFactor x ticksLeftAfterHorizon` ~ 1798 x growthRate at tick 0, against a ship worth 1 | refuse captures that cannot repay their ship cost before `maxTicks` |
+| **E5** (round 2) | a neutral we are about to take is a permanent gain | rollouts contain no opponent at all | let them pay for the neutral, then take it: their fleet of X lands on a neutral holding G and leaves a garrison of only `X - G` |
+
+AntiCat runs in two strengths. `base = null` is a standalone one-ply heuristic, which measures the
+exploits in isolation but is a one-ply agent fighting a search. `base = <RheaAgent>` is the
+realistic threat model and the one used for the gate: **a peer-strength RHEA search proposes the
+move, and AntiCat overrides or resizes it** - i.e. an opponent exactly as strong as us plus
+knowledge of us. Both sides run the same rollout budget, so any win rate above 50% is attributable
+to the counter-knowledge and not to compute.
+
+### 16.4 Replaying the loss tick by tick — and the bug it exposed
+
+`runExp replay 20260803 4 0 <incineroar> armada` re-plays the single gauntlet loss from its
+recorded provenance and prints every launch with the defence it was aimed at, and every arrival
+with whether it succeeded. 279 launches by us over 551 ticks.
+
+Two patterns are visible immediately and neither is a tuning problem.
+
+**Piecemeal attacks.** Ticks 38, 39 and 42, three different sources, all aimed at planet 18:
+
+```
+t=  38 US  LAUNCH  7->18 ships=   2.4  (src had    4.8, target Player2 ships=   7.8 growth=0.156)
+t=  39 US  LAUNCH  0->18 ships=   2.0  (src had    8.2, target Player2 ships=   7.9 growth=0.156)
+t=  42 US  LAUNCH  8->18 ships=   6.7  (src had    6.7, target Player2 ships=   8.4 growth=0.156)
+```
+
+Three fleets, none of them individually able to take a planet holding ~8 ships, launched from
+three different distances so they arrive at three different ticks and are destroyed one at a time.
+11.1 ships spent, planet not taken.
+
+**And the reason, which is a plain bug in the action encoding.** `FRACS = [0.25, 0.5, 0.75, 1.0,
+-1.0]`. Only the last entry - the "just enough" decode - looks at the target at all. The other
+**four out of five** compute `numShips = sourceGarrison x fraction` and never compare that to
+anything. A gene drawn uniformly produces a defence-blind fleet size 80% of the time.
+
+Counted over the whole replayed game:
+
+| | count | share |
+|---|---|---|
+| our launches | 279 | |
+| **launched with fewer ships than the target's current garrison** | **138** | **49.5%** |
+
+**49.5% of launches are doomed at the moment of launch**, and section 16.2 independently measured
+**48.2% of arriving offensive fleets being repelled**. Those are the same number seen from two
+directions, and they are not caused by `oppModel = "none"` at all — a defence-blind fleet size
+fails against a *passive* opponent too. The opponent model story (E1) is real but secondary; the
+primary defect is that the search's action encoding cannot express "send enough".
+
+This produced the `sizeFloor` candidate, which was not on the pre-registered list of 15.1 because
+nothing before the replay suggested it: raise a fraction decode to `defence-at-arrival + 1 +
+attackMargin` when the source can afford it, and cancel the launch when it cannot. Cancelling is
+cheap for the reason in 16.2(a) — a launch slot kept is worth more than a fleet thrown away.
+
+### 16.5 Which decode is responsible — and why the search *prefers* the broken one
+
+Classifying all 279 of our launches in the replayed game by which `FRACS` entry produced them
+(a launch is "under-strength" if it carries no more ships than the target's garrison at the
+moment it leaves):
+
+| decode | launches | share | under-strength at launch |
+|---|---|---|---|
+| `-1.0` **"just enough"** | 29 | 10.4% | **0 (0%)** |
+| `1.0` (whole garrison) | 86 | 30.8% | 40 (47%) |
+| `0.25` | 67 | 24.0% | 46 (**69%**) |
+| `0.75` | 35 | 12.5% | 16 (46%) |
+| `0.5` | 29 | 10.4% | 21 (**72%**) |
+| other (capped by `avail`) | 33 | 11.8% | 15 (45%) |
+| **all fraction decodes** | **217** | **77.8%** | **138 (63.6%)** |
+
+For comparison, GalacticArmada in the same game: 37.0% of its offensive fleets captured, against
+our 51.7%.
+
+**The "just enough" decode is never under-strength, and the search barely uses it — 10% of
+launches.** That inverts the hypothesis this session started from. The `oppModel = "none"` story
+(exploit E1) predicts the agent leans on "just enough" and gets punished for the missing
+reinforcement allowance; what it actually does is pick a defence-blind fraction 78% of the time.
+
+The mechanism is in the evaluation, and it is worth stating precisely because it explains why
+more search cannot fix this. `FastSim.evaluate` is `sum over planets of (ships + growthWeight x
+growth + planetWeight)` signed by owner, and a rollout's value is the discounted sum of its
+*deltas*. **A failed attack still deletes its own size from the defender's garrison**, so it
+scores a positive delta. The search is therefore correctly optimising a value function that pays
+for attrition and does not distinguish it from conquest — and every extra rollout makes it better
+at finding attrition, not at taking planets. This is the same shape of finding as section 4
+(the opponent model was actively harmful) and section 3 (a missing move type): the defect is in
+what the search is told to optimise, not in how hard it searches.
+
+`sizeFloor` addresses the encoding side of it directly. The evaluation side — making the value
+function distinguish a capture from attrition — is a larger change and is left as the clearest
+open lead for the next session.
+
+### 16.6 Self-play baseline at the working regime (`fixed=1200`, 30 games)
+
+This is the "before" row that every patch in section 19 is measured against, and it is taken in
+the same regime the screens and the gate use.
+
+| | attack success | ships lost on failed attacks | ticks with no launch slot | idle when a slot was free | reinforcement share of launches |
+|---|---|---|---|---|---|
+| Incineroar (side A) | **49.3%** (1306/2650) | 30.3% | 72.7% | 22.6% | 10.2% |
+| Incineroar (side B) | **51.7%** (1339/2592) | 26.4% | 71.4% | 22.3% | 11.9% |
+
+Mirror match, so both rows are the same agent; they agree, which is the sanity check. Mean game
+length 653 ticks, and the P1 seat won 13 of 30 games, so there is no seat asymmetry to explain
+away at this regime. The ~50% attack success rate reproduces the gauntlet measurement (51.8%,
+section 16.2) against a completely different opponent — **it is a property of our agent, not of
+who it plays.**
+
+## 19. Workstream 2 continued — the exploit ablation and the patch loop
+
+### 19.1 Round 1: what each exploit is worth on its own
+
+`runExp exploitsweep 12 <incineroar@1200> <AntiCat variants>`, `fixed=1200` for both sides, seed
+20260803, 12 mirrored pairs = 24 games per cell. Win rate is **AntiCat's**, so anything above 50%
+is our exploitable surface.
+
+### 16.7 The other half of the same defect: massive overkill on an undefended planet
+
+From the end of the same replay — seven consecutive launches, from seven different planets, all
+aimed at planet 17, which is holding about three ships:
+
+```
+t= 600 US LAUNCH 29->17 ships= 7.9   (src had 44.4, target Player2 ships=2.4)
+t= 601 US LAUNCH 14->17 ships= 4.8   (src had 19.0, target Player2 ships=2.5)
+t= 602 US LAUNCH  7->17 ships= 9.9   (src had 39.6, target Player2 ships=2.6)
+t= 603 US LAUNCH 22->17 ships= 5.4   (src had 21.7, target Player2 ships=2.7)
+t= 605 US LAUNCH 28->17 ships= 5.2   (src had 56.2, target Player2 ships=3.0)
+t= 606 US LAUNCH 25->17 ships=14.5   (src had 14.5, target Player2 ships=3.1)
+t= 607 US LAUNCH 12->17 ships= 3.6   (src had 14.5, target Player2 ships=3.2)
+```
+
+**51 ships and seven launch slots committed to a planet that one fleet of four would have taken.**
+`selectTargets` scores every target from the garrison it can see and never looks at what we
+already have in the air, so a cheap, high-growth target keeps scoring top of the list for every
+source in range until the first fleet actually lands. The reinforcement path
+(`reinforceTarget`) *does* net in-flight fleets; the attack path does not. That asymmetry is a
+plain accuracy bug rather than a tuning choice, and it is what the `inflight` candidate fixes -
+count the opponent's in-flight fleets as extra defence, and skip a target our own fleets already
+cover.
+
+Note this is the same encoding defect as 16.5 seen from the opposite side: 16.5 is fleets too
+small to take the planet, 16.7 is six redundant fleets after the first one already had. Both come
+from sizing a fleet without reference to what the target will actually be worth defending against.
+
+**Caveat on replay fidelity, stated because it matters for how these two sections should be
+read.** `runExp replay` reproduces the map, the `GameParams` and our own agent exactly (fixed
+rollouts, seeded RNG), but `GalacticArmadaAgent` is deliberately unseeded — it is a faithful port
+of a Python agent that used the shared unseeded `random` module (see the port notes in
+`ours/sparring/GalacticArmadaAgent.kt`). The replayed game therefore diverges from the recorded
+one: the record for `pair=4, swap=0` is a loss, the replay of it was a win. **The decode
+statistics in 16.5 and the two patterns above are descriptions of our agent's behaviour on that
+map and are unaffected**, but the specific game is not bit-reproducible, and any future work that
+needs exact replay against that opponent must seed it first.
+
+### 15.4 A reproducibility caveat that previous sessions did not record
+
+Running the identical command twice (`h2h 3 <B> <B>`, `fixed=1200`, same master seed, conc=2)
+gives the same aggregate (1-5 both times) but **different per-seat splits** (0%/33% versus
+33%/0%), i.e. the individual games differ.
+
+The cause is in `RunExp.seededFactory`: each factory call takes the next value of an
+`AtomicInteger`, so which agent seed lands on which pair depends on the order in which the thread
+pool happens to call the factories. Fixed-rollout search makes a game reproducible *given* (map,
+agent seed); it does not pin the assignment of agent seeds to maps under concurrency.
+
+Consequences, stated so they are not discovered later as a surprise:
+
+- Aggregate win rates are unbiased and re-running is a genuine independent sample, which is what
+  every conclusion in this notebook rests on. Nothing above is invalidated.
+- **A specific recorded game cannot be replayed bit-exactly** even in self-play, on top of the
+  GalacticArmada stochasticity noted in 16.7. `runExp replay` reproduces the map and params
+  exactly and plays *a* game with the same configuration on it.
+- Making this exact would mean deriving the agent seed from the pair index rather than a call
+  counter. It is a two-line change and it is the first thing the next session should do, because
+  exact replay is what turns forensics from statistics into diagnosis.
+
+## 20. The gate — pre-registered decision
+
+### 20.1 Patch screen (seed 20260803, `fixed=1200`, 10-12 mirrored pairs per cell)
+
+Win rate is the **variant's**, against Incineroar's search configuration at the same rollout count.
+
+| Change | W-L | Win rate vs Incineroar | Wilson 95% CI |
+|---|---|---|---|
+| `sizeFloor=true` | 15-9 | **62.5%** | [42.7%, 78.8%] |
+| `atkMargin=3` | 12-8 | **60.0%** | [38.7%, 78.1%] |
+| `sizeFloor=true, atkMargin=3` | 12-12 | 50.0% | [31.4%, 68.6%] |
+| `inflight=true` | 9-11 | 45.0% | [25.8%, 65.8%] |
+| `atkMargin=3, inflight=true` | 7-13 | **35.0%** | [18.1%, 56.7%] |
+
+Reading, with the multiple-comparison discount this notebook insists on (five cells at n≈22, so
+one of them clearing 50% by 12 points is unremarkable):
+
+- **The two fleet-sizing changes are the only positive direction**, and each is positive on its
+  own by about the same amount.
+- **`inflight` is negative twice** — on its own and in combination. The mechanism I argued for it
+  in 16.7 (don't send a seventh fleet at a planet the first one already takes) is real and
+  visible in the replay, but the implementation also *raises* the estimated defence by the
+  opponent's in-flight fleets, which suppresses attacks the agent should still make. It is not
+  promoted.
+- **The combinations are worse than the parts.** `sizeFloor` already guarantees a fleet big enough
+  to take the planet; `atkMargin` on top of that oversizes every attack and strips the source.
+  That is a coherent story, but at n=24 it is equally consistent with noise, and it is stated as
+  the reason for gating one change rather than two, not as a measured interaction.
+
+### 20.2 Pre-registered gate configuration
+
+**Recorded before the gate was launched.** The gate runs **`sizeFloor = true` and nothing else**,
+on top of Incineroar exactly as shipped.
+
+- `sizeFloor` is chosen over `atkMargin` because they screened the same (62.5% vs 60.0%) and
+  `sizeFloor` is the one with a *mechanism measured directly on this agent*: 49.5% of launches
+  under-strength at launch (16.5), 48-51% of arriving fleets repelled (16.2, 16.6), and a named
+  cause in the action encoding — four of five `FRACS` entries never look at the target.
+  `atkMargin` addresses a hypothesis (E1) that the ablation in 19.1 is in the process of
+  *refuting*.
+- The combination is deliberately not gated, per 20.1.
+- The gate runs at **seed 555017/555018**, which no screen used, in two blocks of 50 mirrored
+  pairs so they can be pooled to n = 200 and each also stands as an independent replication.
+- Expectation is set here too, so it cannot be revised afterwards: the screen said 62.5% at
+  n = 24, and this notebook's section 11.3 is a case of a 68% screen cell becoming 52% on
+  confirmation. **A gate result near 50% is the outcome to expect if the screen was noise.**
+
+*(Section 19.1's table, placed here because the ablation finished after the screen. Win rate is
+AntiCat's; the hybrid runs the identical rollout budget as the agent it faces, so anything above
+50% is counter-knowledge and not compute.)*
+
+| AntiCat configuration | W-L | AntiCat win rate | Wilson 95% CI |
+|---|---|---|---|
+| **control** — all exploits off, i.e. our own agent mirrored | 10-14 | 41.7% | [24.5%, 61.2%] |
+| **E1 only** — favourable interception | 10-14 | 41.7% | [24.5%, 61.2%] |
+| **E2 only** — attack upgrading | 8-16 | **33.3%** | [18.0%, 53.3%] |
+| **E4 only** — payback gate | 10-14 | 41.7% | [24.5%, 61.2%] |
+| **all four together** | 5-19 | **20.8%** | [9.2%, 40.5%] |
+
+### 19.2 Round 1 is a clean negative, and the shape of the negative is the finding
+
+**Not one of the four exploits beats the control, and stacking them costs 21 points.** The best
+exploiter I could build reaches 41.7% [24.5%, 61.2%] — statistically indistinguishable from the
+50% a mirror match should give, and the point estimate is below it.
+
+Two things follow, and the second is the useful one.
+
+**1. The E1 hypothesis this session opened with is refuted, and section 16.5 says why.** The
+argument was: `oppModel="none"` makes the agent size attacks at `defence + 1` with no
+reinforcement allowance, so two ships kill a whole fleet. The premise turned out to be false —
+the search uses the "just enough" decode on only **10.4%** of launches and spends the other 78%
+on defence-blind fractions. There was simply not much for a reactive defender to intercept.
+Reading the code suggested the exploit; measuring the agent's actual behaviour destroyed it.
+That ordering is worth remembering: **the forensics should have come before the counter-agent,
+not alongside it.**
+
+**2. Bolting counter-knowledge on top of a strong search makes it weaker, monotonically.** Zero
+overrides 41.7%, one override 33-42%, four overrides 20.8%. Every override replaces a move chosen
+by a 1200-rollout search with a move chosen by a one-ply rule. Individually each fires rarely and
+costs little; together they fire often and the agent degrades toward the standalone heuristic,
+which loses 0-8 outright. The counter-knowledge is real — the interception logic does destroy
+fleets when it fires — and it is still not worth what it costs to consult it.
+
+This is a direct, if small, piece of evidence about what `anti-1` can and cannot be. **A
+counter-agent built the obvious way — strong base plus rules that punish a specific rival — does
+not work**, at least not against an opponent of this shape. If `anti-1` really is
+counter-engineered (intel.md B.1 infers this from its name, its repo and its 12-19 ms move times,
+and is explicit that it is inference), then it is much more likely to have opponent-awareness
+*inside* its search — in what it optimises — than as an override layer on top. Which is the same
+conclusion sections 4 and 16.5 reached from the other direction: **on this game the leverage is
+in the objective, not in the policy that consults it.**
+
+### 19.3 Round 2: a stronger exploiter instead of a more elaborate one
+
+Given 19.2, round 2 drops the override stack and changes the exploiter's *base* instead: AntiCat
+now searches with `sizeFloor=true` (the one change that screened positive, section 20.1), with at
+most one rarely-firing override. Cells run against unpatched Incineroar, and the winner is then
+re-run against patched Incineroar to size the shrinkage.
+
+### 19.4 Round 2 — the strongest counter-agent I could build is *our own agent with the bug fixed*
+
+Same protocol, `fixed=1200` both sides, seed 20260803, 12 mirrored pairs = 24 games. AntiCat's
+base search now carries `sizeFloor=true`; overrides are added one at a time.
+
+| AntiCat configuration | W-L | AntiCat win rate | Wilson 95% CI |
+|---|---|---|---|
+| round-1 best (unpatched base, no overrides) | 10-14 | 41.7% | [24.5%, 61.2%] |
+| **`sizeFloor` base, no overrides** | **18-6** | **75.0%** *SIG* | **[55.1%, 88.0%]** |
+| `sizeFloor` base + E5 delayed snipe | 15-9 | 62.5% | [42.7%, 78.8%] |
+
+**The exploiter that works has no counter-knowledge in it at all.** Every override I designed by
+reading our own source is worth between −8 and −21 points; the one change that produces a
+significant win over Incineroar is the *bug fix*, and adding the newest exploit (E5, take the
+neutral after they have paid for it) on top of it costs 12.5 points, exactly as 19.2 predicted
+overrides would.
+
+Stated as the deliverable the brief asked for: **the exploitable surface of Incineroar, as
+measured by the best adversary I could construct, is a 48-51% attack failure rate caused by its
+own action encoding — not any assumption about the opponent.** An adversary who knows this can
+beat it 75-25 simply by not having the same defect.
+
+Note these two cells share seed 20260803 with the screen of 20.1, so 75.0% and 62.5% are
+near-replicates of that screen's 62.5% rather than independent evidence; they differ only in the
+agent RNG labels. The independent evidence is the gate, section 20.3.
+
+### 20.3 Gate (a): head to head versus Incineroar — **PASSED**
+
+`runExp h2h 50 "<incineroar>,sizeFloor=true" "<incineroar>"`, `fixed=1200` both sides, run as two
+independent blocks on two master seeds **neither of which was used by any screen**.
+
+| Block | seed | W-L-D | Incineroar-Z win rate | Wilson 95% CI | seat P1 / P2 | CI excludes 50%? |
+|---|---|---|---|---|---|---|
+| A | 555017 | 72-28-0 | **72.0%** | [62.5%, 79.9%] | 78% / 66% | **yes** |
+| B | 555018 | 68-32-0 | **68.0%** | [58.3%, 76.3%] | 66% / 70% | **yes** |
+| **pooled** | — | **140-60-0** | **70.0%** | **[63.3%, 75.9%]** | — | **yes** |
+
+**200 mirrored games, 70.0%, lower CI bound 13 points clear of 50%, and each block is
+individually significant on its own seed.** Seat splits are 78/66 and 66/70 — both seats well
+above 50%, so the `FastSim.stepAs` seat-bug guard is clean.
+
+Worth putting next to the pre-registration in 20.2: the screen said 62.5% at n = 24 and the gate
+delivered 70.0% at n = 200. For once this notebook's screen *under*-promised. That is not a
+vindication of small screens — section 11.3's 68%-to-52% collapse is the same coin — it is what
+happens when the effect being screened is large enough to survive the noise.
+
+### 19.5 The exploitable surface, before and after — the primary deliverable
+
+Same instrument, same regime, same seed (20260803), 24 games per cell. The row that matters is
+the strongest exploiter found in 19.4.
+
+| AntiCat configuration | vs **Incineroar** | vs **Incineroar-Z** | change |
+|---|---|---|---|
+| **strongest exploiter** (`sizeFloor` base, no overrides) | **75.0%** [55.1%, 88.0%] *SIG* | **41.7%** [24.5%, 61.2%] | **−33.3 points**, and the interval no longer excludes 50% |
+| strongest exploiter + E5 delayed snipe | 62.5% [42.7%, 78.8%] | *(pending)* | |
+| round-1 best (unpatched base, no overrides) | 41.7% [24.5%, 61.2%] | 41.7% [24.5%, 61.2%] | 0 |
+| full override stack | 20.8% [9.2%, 40.5%] | 29.2% [14.9%, 49.2%] | +8.4 |
+
+**The one adversary that had a significant edge over Incineroar loses it entirely against
+Incineroar-Z**: 75.0% becomes 41.7%, and what is left is a mirror match, which is exactly what it
+should be — after the patch, that "exploiter" and our agent are the same agent.
+
+The honest reading of the whole table is less triumphant than that row: **there was only ever one
+exploit, and it was a bug in our own code rather than a counter-strategy.** Every adversarial
+idea I designed by reasoning about our opponent model (E1-E5) was worth between −8 and −21
+points to the adversary that used it. Closing the surface therefore did not require anticipating
+an opponent at all; it required measuring our own agent's behaviour. The counter-agent's real
+contribution to this session was as a *measuring instrument* that put a number on the surface
+(75-25) and then showed it closed (41.7%), not as a source of strategies.
+
+Caveats, because n = 24 per cell and the seed is the screen's: the two 41.7% cells are
+individually consistent with anything from 25% to 61%, and the "round-1 best vs Incineroar-Z"
+cell should have come in near 30% if the gate's 70% held on this seed — it did not, which is
+within noise at this n but is a reminder that these cells rank, they do not decide. The number
+that decides is the 200-game gate in 20.3.
+
+### 20.4 Gate (b): does it survive the regime? — **PASSED, and it gets bigger**
+
+The mitigation promised in amendment 15.3. Same change, same independent seed (555017), rollout
+count **doubled** to `fixed=2400` — the regime sections 11-13 used, ~30% of the league count.
+
+| Regime | rollouts/move | W-L | Incineroar-Z win rate | Wilson 95% CI |
+|---|---|---|---|---|
+| working regime | 1200 | 140-60 | 70.0% | [63.3%, 75.9%] |
+| **transfer check** | **2400** | **35-5** | **87.5%** | **[73.9%, 94.5%]** |
+
+**The effect is larger at the larger budget, not smaller.** That is the outcome the mechanism
+predicts and it is the opposite of what happened to `horizon=36` in section 11.3: more rollouts
+means more of the search's candidate plans are examined, and since the defect is that a large
+fraction of candidate *actions* are unable to take the planet they name, removing them helps more
+when more of them are being generated. Section 11.3's warning was that a mechanism which predicts
+the wrong direction should make you distrust the measurement; here the mechanism and the
+measurement agree, on a seed the change was not selected on, at twice the regime it was selected
+at.
+
+This does not prove transfer all the way to the league's ~7900 rollouts, and that is stated as an
+open risk rather than glossed. But 1200 -> 2400 moving 70% -> 87.5% is the strongest evidence
+available inside this session's compute budget, and it points the right way.
+
+### 20.5 Gate (c): no gauntlet regression — **PASSED**
+
+`runExp gauntlet2 10 "<Z>" "<Incineroar>"`, both configs against the same opponent back to back
+in one process at `fixed=1200`, seed 555017. 10 pairs = 20 games per cell.
+
+| Opponent | Incineroar | Incineroar-Z | change |
+|---|---|---|---|
+| TitansHeuristic | 100.0% [83.9, 100.0] | 100.0% [83.9, 100.0] | held |
+| GalacticArmada | 75.0% [53.1, 88.8] | 70.0% [48.1, 85.5] | −5.0 (**one game in 20**) |
+| PassivePuncher | 100.0% [83.9, 100.0] | 100.0% [83.9, 100.0] | held |
+| GreedyHeuristic | 100.0% [83.9, 100.0] | 100.0% [83.9, 100.0] | held |
+| **mean** | **93.8%** | **92.5%** | −1.3 |
+
+Three of four matchups are saturated (section 16.1 already established the gauntlet has no
+resolving power left against this agent), and the whole difference is a single game in the one
+unsaturated cell. No regression detected; equally, the gauntlet is not capable of detecting a
+small one, which is stated rather than hidden.
+
+### 20.6 Gate (d): qualifier — **PASSED, 100%**
+
+`runExp qual 25 "<Z> @ budget=35"`, the admission gate's exact conditions
+(`GameParams(numPlanets=20, maxTicks=1000)`, 35 ms wall clock) at 25 pairs = 50 games per
+baseline instead of the organiser's 3.
+
+| Opponent | W-L | Win rate | Wilson 95% CI | max move |
+|---|---|---|---|---|
+| CarefulRandom | 50-0 | **100.0%** | [92.9%, 100.0%] | 61 ms |
+| GreedyHeuristic | 50-0 | **100.0%** | [92.9%, 100.0%] | 46 ms |
+| **AVG** | | **100.0%** (gate is 60%) | | |
+
+The 46-61 ms worst moves are against a 29.75 ms internal deadline and are the seven-`dotnet`
+neighbour plus GC, not the agent overshooting: measured through a real websocket at concurrency 1
+in the same session (20.7) the same agent peaks at 41.7 ms on its very first move and 33-38 ms
+thereafter.
+
+### 20.7 Gate (e): serving path — **PASSED**
+
+All three run against `ours/server/ServerMain.kt` with `RheaAgent.incineroarZ` installed.
+
+- `./gradlew :app:test --rerun-tasks` — **green**, including `FastSimDiffTest` (the bit-exactness
+  check of `FastSim` against the reference `ForwardModel`) and the JSON serialization tests.
+- `runServerBench session 16 8 12` — **SESSION TEST PASSED**. Games 1-12 report
+  `RHEA-42 x1+160/none-35ms (Remote)` with max round trip 33-41.7 ms; the ramp fires exactly once
+  at game 13 (`[two-phase] game #13 budget=150ms (league regime)`); games 13-16 report
+  `...-150ms` with max round trip **131.0 ms against the league's 200 ms cap**.
+- `runSmokeTest 8080 40 400` — **SMOKE TEST PASSED: 401 ticks, 10/10 legal moves,
+  agentType='RHEA-42 x1+160/none-35ms (Remote)'**.
+
+One number in that smoke test is worth pointing at because it is `sizeFloor` working exactly as
+designed and visible end to end: the same test against Incineroar recorded **28 attempted moves**,
+against Incineroar-Z it records **10** — with 100% of them legal in both cases. The agent is
+launching a third as often and every launch is one it can win.
+
+### 18.3 The session gate — **FAILED**, and the reason is that the patch ate the lever
+
+Gate as specified in the brief: beat the non-adaptive agent over simulated 20-game sessions
+against varied opponents, each opponent fixed within a session, CI-significant, with no regression
+in one-game matchups.
+
+`runExp session 3 8 <cfg> <AntiCat-with-interception> self`, seed 660011, `fixed=1200`, both
+configurations over the identical sequence of maps. Base is Incineroar-Z.
+
+| Configuration | vs reactive AntiCat | vs self | **total** | Wilson 95% CI |
+|---|---|---|---|---|
+| **adaptive** (`adapt=true`) | 14-10 (58.3%) | 11-13 (45.8%) | **25-23 = 52.1%** | [38.3%, 65.5%] |
+| non-adaptive | 14-10 (58.3%) | 10-14 (41.7%) | **24-24 = 50.0%** | [36.4%, 63.6%] |
+
+**A one-game difference over 48 games. The gate is not met and is not close to being met.**
+
+It is worth separating two things that failed together, because only one of them actually failed.
+
+**The fingerprinting works.** Verified end to end with `adaptVerbose=true` against this exact
+opponent: by game 5 it has classified it correctly and pulled the lever —
+`respRatio=0.34 aggRatio=0.55 -> attackMargin=4.0 reinforceMargin=2.0` — and section 18.2 shows it
+separating reactive from passive opponents cleanly (0.45 vs 0.00). The machinery for cross-game
+opponent modelling is built, measured, and does what it claims.
+
+**The lever is worthless, and `sizeFloor` is why.** The adaptation's only actuator is
+`attackMargin`, chosen in 18.1 because it was the one thing the search structurally could not
+learn. `sizeFloor` then made every attack `defence-at-arrival + 1 + attackMargin` regardless, so
+`attackMargin` degenerated into a constant added to every fleet — and section 20.1 had already
+measured that: `sizeFloor + atkMargin=3` scored **50.0%** against `sizeFloor` alone at **62.5%**.
+The adaptive agent is switching on a knob the patch made redundant at best and harmful at worst.
+
+The honest conclusion is not "cross-game adaptation does not work" — nothing here tests that. It
+is that **this session found a better use for the same insight.** The behaviour that motivated
+adaptation (attacks that fail because the target does not cooperate) turned out to be fixable
+unconditionally and structurally, and once it was fixed there was nothing left for the adaptive
+layer to condition on. `SessionAdaptiveAgent` stays in the tree, off by default, with a working
+classifier and a documented need for a different actuator — the obvious candidates being
+`oppModel` (turn the rollout opponent model back *on*, but only for opponents the fingerprint
+says are genuinely reactive, which section 4 could never do because it had to choose one policy
+for the whole field) or the evaluation's growth/ship balance.
+
+### 20.8 Gate summary — **Incineroar-Z earns the name**
+
+| Gate condition | Required | Delivered | verdict |
+|---|---|---|---|
+| (a) h2h vs Incineroar | CI excludes 50%, n >= 200, independent seed | **70.0%, CI [63.3%, 75.9%], n = 200** across two fresh seeds, each individually significant (72.0% / 68.0%) | **PASS** |
+| (b) regime transfer | not pre-required; added as the mitigation for amendment 15.3 | 87.5% [73.9%, 94.5%] at **double** the rollout budget — effect grows | **PASS** |
+| (c) gauntlet | no regression | 93.8% -> 92.5% mean, matched interleaved run; the entire difference is one game in the one unsaturated matchup | **PASS** |
+| (d) qualifier | ~100% | 100.0% / 100.0%, AVG 100.0% over 100 games | **PASS** |
+| (e) differential tests | still pass | green, including `FastSimDiffTest` | **PASS** |
+| (f) websocket smoke + two-phase session | both work end to end | both pass; ramp fires once at game 13; worst league round trip 131 ms of 200 | **PASS** |
+| (extra) exploitable surface | report before/after | strongest adversary **75.0% -> 41.7%**, no longer significant | **PASS** |
+| **priority 3**: session adaptation beats non-adaptive | CI excludes 50% | 52.1% vs 50.0%, one game in 48 | **FAIL — not shipped** |
+
+`RheaAgent`'s constructor defaults are untouched, so `RheaAgent(40)` is still bit-for-bit Litten,
+`RheaAgent.torracat(40)` still Torracat and `RheaAgent.incineroar(b)` still Incineroar. Every new
+parameter (`attackMargin`, `reinforceMargin`, `targetInflight`, `sizeFloor`) defaults to the value
+that reproduces the old arithmetic exactly, and `sizeFloor` is enabled only inside the new
+`RheaAgent.incineroarZ` factory, which is what `ours/server/ServerMain.kt` now serves.
+
+## 22. Summary, and the honest ledger
+
+### What shipped
+
+| Change | Where | Effect | Evidence |
+|---|---|---|---|
+| **`sizeFloor = true`** | `RheaAgent.incineroarZ`, served by `ours/server/ServerMain.kt` | **+20 points** h2h over 200 mirrored games (70.0%, CI [63.3%, 75.9%]) on two independent seeds; **+37.5 points** at double the rollout budget | sections 16.4-16.7, 20.3, 20.4 |
+
+One change. Everything else this session produced was either a measurement or a negative result.
+
+### The three things that were actually learned
+
+1. **Half of every attack this agent launched was doomed before it left.** 49.5% of launches
+   carried fewer ships than the target's garrison; 48-51% of arriving offensive fleets were
+   repelled — reproduced against the gauntlet, against a mirror, and by replaying a game tick by
+   tick. The cause was in the action encoding: four of the five `FRACS` entries size a fleet as a
+   fraction of the *source* and never look at the target.
+2. **The search preferred the broken decode**, and the evaluation is why. A failed attack still
+   deletes its own size from the defender's garrison, so it scores a positive delta in a value
+   function that is a discounted sum of evaluation deltas. **More rollouts make the agent better
+   at attrition, not better at conquest** — which is why three sessions of search tuning never
+   found this and one afternoon of per-game recording did.
+3. **Counter-engineering an opponent by bolting rules onto a strong search makes it weaker,
+   monotonically.** Zero overrides 41.7%, one override 33-42%, four overrides 20.8%. The only
+   adversary that beat Incineroar significantly had no counter-knowledge in it at all — it was
+   Incineroar with the bug fixed.
+
+### Negative and null results — the honest list
+
+- **Every exploit designed by reasoning about our opponent model failed.** E1 favourable
+  interception 41.7% (= control), E2 attack upgrading 33.3%, E4 payback gate 41.7%, E5 delayed
+  snipe −12.5 points, all four stacked 20.8%. The E1 hypothesis the session opened with was
+  refuted by our own behaviour data: the agent uses the "just enough" decode on only 10.4% of
+  launches, so there was little for a reactive defender to punish.
+- **Cross-game session adaptation does not clear its gate**: 52.1% vs 50.0%, one game in 48. The
+  classifier works and is verified (it separates reactive from passive opponents 0.45 vs 0.00,
+  and correctly fingerprints AntiCat at 0.34); its actuator was made redundant by `sizeFloor`.
+- `atkMargin=3` screened at 60.0% and is **not shipped**: it addresses the refuted hypothesis, and
+  on top of `sizeFloor` it is actively worse (50.0% vs 62.5%).
+- `inflight` (count in-flight fleets when estimating a target's defence) is **negative twice**,
+  45.0% alone and 35.0% with `atkMargin`, despite the replay showing exactly the waste it was
+  designed to stop (51 ships and seven launch slots on a three-ship planet, section 16.7).
+- `macro=2`, motivated mechanistically by the two-thirds transporter-slot lockout: **50.0%**,
+  exactly flat.
+- **The gauntlet is finished as an instrument**: 72 games, one loss, and GalacticArmada has gone
+  from 40% (Litten) to 76.7% (Incineroar at 40 ms) to 95.8% at the league-regime rollout count.
+
+### What was NOT done, and why
+
+- **The evaluation was not touched**, though sections 16.5 and 22.2 identify it as the largest
+  remaining lead. Making the value function distinguish a capture from attrition is a change to
+  what the search optimises, i.e. the same class of change as sections 3 and 4, and there was not
+  enough compute left in this session to screen it responsibly.
+- Everything ran at `fixed=1200` or `fixed=2400`, i.e. 15-30% of the league's ~7900 rollouts, on a
+  machine where seven `dotnet` processes belonging to another project held ~6 of 11 cores for the
+  entire session. **Transfer to the full league regime is evidenced (1200 -> 2400 grows the
+  effect, section 20.4) but not proven.**
+- Exact per-game replay is still not possible: the agent seed depends on the thread-pool call
+  order (15.4) and `GalacticArmadaAgent` is unseeded (16.7). Both are small fixes and both should
+  be done first next time, because they are what turn forensics from statistics into diagnosis.
+
+## 21. Workstream 4 — the backlog cells sessions 1 and 2 never ran
+
+Screened against **Incineroar-Z** (i.e. with `sizeFloor` already on), `fixed=1200`, seed 555017,
+12 mirrored pairs = 24 games. Win rate is the variant's.
+
+| Change | W-L | Win rate vs Incineroar-Z | Wilson 95% CI | verdict |
+|---|---|---|---|---|
+| `evalPeriod=5` | 18-6 | **75.0%** *SIG* | [55.1%, 88.0%] | see below |
+| `discount=0.93` | 17-7 | **70.8%** *SIG* | [50.8%, 85.1%] | see below |
+| `transitW=1.0` | 16-8 | 66.7% | [46.7%, 82.0%] | ns |
+| `planetW=20` | 8-16 | **33.3%** | [18.0%, 53.3%] | worse — shipped 10 validated |
+| `tgt=6` | 6-18 | **25.0%** *SIG WORSE* | [12.0%, 44.9%] | much worse — shipped 4 validated |
+
+### 21.1 The two significant cells are the same cell
+
+Two of five clearing a 95% CI is more than a screen of this width should produce by chance, and
+there is a reason: **`evalPeriod` and `discount` are the same knob.** The rollout's value is a
+discounted sum of evaluation deltas taken every `evalPeriod` ticks, and the discount is applied
+**per evaluation point**, not per tick. Halving `evalPeriod` from 10 to 5 therefore applies
+`0.97` twice as often — an effective per-10-ticks discount of `0.97^2 = 0.941`, which is
+`discount = 0.93` to within the resolution of a 24-game cell.
+
+So these are not two lottery tickets, they are one finding measured twice: **Incineroar's
+effective time discount is too shallow.** A plan that pays off late is being valued too close to
+one that pays off now. That is a mechanism, so it earns a confirmation run rather than a shrug.
+
+### 21.2 Confirmation on an independent seed — `discount=0.93` replicates
+
+Seed **555018**, which no screen used, 20 pairs = 40 games.
+
+| Cell | screen (555017, n=24) | **confirmation (555018, n=40)** | pooled |
+|---|---|---|---|
+| `discount=0.93` | 70.8% [50.8, 85.1] | **72.5%** [57.2%, 83.9%] *SIG* | 46-18 = **71.9%** over 64 games |
+
+**It replicates, and to within two points.** This is the opposite of section 11.3, where a 68%
+screen cell became 52% — and the difference is exactly the thing 11.3 said to look for: there is
+a mechanism that predicts the effect, and a second, independent cell (`evalPeriod=5`) that
+measures the same mechanism a different way and agrees.
+
+Section 2 of this notebook measured `discount=1.0` (no discount at all) at **28.7%** and concluded
+"`discount=0.97` is a real, well-chosen default". That conclusion was half right: turning the
+discount *off* is catastrophic, but the shipped value is still too shallow, and no sweep before
+this one ever tried a value below it.
+
+### 21.3 `evalPeriod=5` regresses on confirmation — and that is consistent, not contradictory
+
+Same protocol, seed 555018, 40 games.
+
+| Cell | screen (555017, n=24) | confirmation (555018, n=40) | pooled (n=64) |
+|---|---|---|---|
+| `discount=0.93` | 70.8% | **72.5%** [57.2, 83.9] *SIG* | 46-18 = **71.9%** [59.9%, 81.3%] *SIG* |
+| `evalPeriod=5` | 75.0% | 57.5% [42.2, 71.5] ns | 41-23 = **64.1%** [51.7%, 74.9%] *SIG* |
+
+`evalPeriod=5` fell 17.5 points on replication, exactly the pattern section 11.3 warned about, and
+its confirmation CI includes 50%. `discount=0.93` did not move. Both pooled estimates stay above
+50% and both point the same way, which is what 21.1 predicts if they are one mechanism — but the
+*size* of the effect is much better identified by `discount`, and `evalPeriod` also changes the
+cost of a rollout (twice as many evaluations), which `discount` does not. **`discount = 0.93` is
+the cell to take forward; `evalPeriod = 5` is the corroborating evidence for the mechanism, not a
+second change.**
+
+Remaining backlog cells, all null: `transitW=1.0` 66.7% [46.7, 82.0] ns, `src=6` 58.3%
+[38.8, 75.5] ns. And two clear negatives that validate shipped defaults: `planetW=20` **33.3%**
+(shipped 10 is right) and `tgt=6` **25.0%** *SIG WORSE* (shipped 4 is right — widening the target
+alphabet dilutes the gene's meaning faster than it adds options).
+
+---
+
+## 23. Extension — re-sweeping on top of `sizeFloor`
+
+The session was extended after the gate passed. The reason is a good one and it is worth stating:
+`sizeFloor` changed the agent's **action economy**, not just its win rate. Launches per game fell
+by roughly 3x (the websocket smoke test recorded 28 attempted moves before and 10 after, 20.7) and
+every launch is now sized to win. Any knob that screened flat *before* was screened against a
+different agent, so the flat readings do not transfer.
+
+Two new levers were implemented for this, both defaulting to the old behaviour:
+
+- **`fracSet = "aware"`.** With `sizeFloor` on, a fraction below the floor is raised to it, so
+  `0.25` and `0.5` collapse onto the same value and the five-symbol alphabet has degenerated to
+  roughly {floor, 0.75 x garrison, garrison}. Three of five gene values now mean the same thing.
+  `"aware"` respends all five on distinctions that still exist: `need`, `need + 2`,
+  `need x 1.25 + 1`, halfway from `need` to the whole garrison, and the whole garrison.
+- **`inflightDedup`.** Section 20.1 rejected `targetInflight`, but it was two changes in one:
+  (i) skip a target our own fleets already take — the waste directly observed in 16.7, seven
+  launches and 51 ships at a three-ship planet; and (ii) inflate the estimated defence by the
+  opponent's in-flight fleets, which suppresses attacks that should still be made. `inflightDedup`
+  is (i) alone.
+
+Re-sweep base is **`Z2` = Incineroar + `sizeFloor` + `discount=0.93`**, the strongest evidenced
+configuration (the `discount` cell replicated on two seeds, 21.2, and is under its own 120-game
+gate concurrently). Seed **777003**, virgin. 12 mirrored pairs = 24 games per cell.
+
+### 23.1 `discount = 0.93` gate — **PASSED**, and the two changes compose
+
+`runExp h2h 60 "<incineroar>,sizeFloor=true,discount=0.93" "<incineroar>"`, `fixed=1200` both
+sides, master seed **555020**, which no screen or earlier gate used. 60 mirrored pairs = 120
+games.
+
+| Configuration | W-L-D | Win rate vs Incineroar | Wilson 95% CI | seat P1 / P2 |
+|---|---|---|---|---|
+| `sizeFloor` only (seeds 555017/555018, n=200) | 140-60-0 | 70.0% | [63.3%, 75.9%] | — |
+| **`sizeFloor` + `discount=0.93`** (seed 555020, n=120) | **104-16-0** | **86.7%** | **[79.4%, 91.6%]** | 88% / 85% |
+
+**The two changes compose almost exactly additively on the log-odds scale**, which is the sanity
+check that they are independent effects rather than one effect measured twice: 70.0% and 72.5%
+(the `discount` cell measured *on top of* `sizeFloor`, 21.2) predict 86.4%; the gate delivered
+86.7%. That agreement is worth more than either number alone.
+
+`RheaAgent.incineroarZ` now carries both, and `ours/server/ServerMain.kt` serves it.
+
+### 23.2 Regressions for the two-change configuration — all **PASSED**, and the gauntlet is now swept
+
+`runExp gauntlet2 10 "<Z2>" "<Incineroar>"`, matched interleaved run, `fixed=1200`, seed 555021.
+
+| Opponent | Incineroar | **Incineroar-Z** | change |
+|---|---|---|---|
+| TitansHeuristic | 100.0% | 100.0% | held |
+| **GalacticArmada** | 85.0% [64.0, 94.8] | **100.0%** [83.9, 100.0] | **+15.0** |
+| PassivePuncher | 100.0% | 100.0% | held |
+| GreedyHeuristic | 100.0% | 100.0% | held |
+| **mean** | **96.3%** | **100.0%** | **+3.75** |
+
+**The first configuration in this lineage to sweep all four gauntlet matchups at 100%.** For
+scale, GalacticArmada was a 40% *loss* for Litten (section 1) and 76.7% for Incineroar at the
+qualifier budget (13d).
+
+Also re-run against the two-change configuration, all green:
+
+- `./gradlew :app:test --rerun-tasks` — passes, including `FastSimDiffTest`.
+- `runServerBench session 16 8 12` — **SESSION TEST PASSED**, ramp fires once at game 13, worst
+  league round trip 130.5 ms of 200.
+- `runSmokeTest` — **PASSED: 401 ticks, 19/19 legal moves**.
+
+### 23.3 The re-sweep on top of `sizeFloor` — every new lever is flat or negative
+
+Base `Z2`, seed 777003 (virgin), 24 games per cell.
+
+| Change | W-L | Win rate vs Z2 | Wilson 95% CI | verdict |
+|---|---|---|---|---|
+| `fracSet=aware` (target-aware gene alphabet) | 11-13 | 45.8% | [27.9%, 64.9%] | flat |
+| `atkMargin=2` | 10-14 | 41.7% | [24.5%, 61.2%] | flat/negative |
+| `inflightDedup=true` | 8-16 | **33.3%** | [18.0%, 53.3%] | negative |
+
+Three things this settles, all of them by refuting something I or the brief expected:
+
+1. **The gene alphabet is not the bottleneck.** The reasoning was sound — with `sizeFloor` on,
+   three of five `FRACS` values collapse onto the floor, so the alphabet has visibly degenerated —
+   and respending those symbols on graded margins above the required size is worth nothing.
+   Whatever the search needs, it is not finer control of *how much* to send.
+2. **`atkMargin` is dead, on three independent measurements**: 50.0% on top of `sizeFloor`
+   (20.1, seed 20260803), 41.7% on top of `Z2` (here, seed 777003), and the ablation that
+   refuted the hypothesis behind it (19.2). The brief asked for the interaction to be retested at
+   higher n because the first reading was noise-consistent; it retested negative.
+3. **`inflightDedup` is negative on its own**, 33.3%, so section 20.1's rejection of
+   `targetInflight` was not caused by the half I blamed. Both halves are bad. The waste in 16.7
+   is real — seven launches at a three-ship planet — but suppressing it costs more than it saves,
+   presumably because redundant fleets are also insurance: the "wasted" second wave is what makes
+   the capture survive a defender's answer.
+
+### 23.4 The structural parameters re-screened after `sizeFloor` — all still at their optimum
+
+The brief for this extension was that `sizeFloor` changed the action economy (launches down ~3x),
+so parameters tuned against the old economy might no longer be right. They are.
+
+| Change | W-L | Win rate vs Z2 | Wilson 95% CI | verdict |
+|---|---|---|---|---|
+| `horizon=32` | 12-12 | 50.0% | [31.4%, 68.6%] | exactly flat |
+| `horizon=52` | 10-14 | 41.7% | [24.5%, 61.2%] | worse |
+| `pmut=0.08` | 9-15 | **37.5%** | [21.2%, 57.3%] | worse |
+
+`horizon = 42` is still a local optimum with the new action economy — flat below it, worse above
+it — which is a genuinely useful null: the section-11/13 tuning survives the structural change,
+so the two changes are independent rather than one compensating for the other.
+
+`pmut = 0.08` is finally dead. Session 2 chased it twice (60.0% then 56.0%, pooled 58.0%
+[48.2%, 67.2%], section 14) and never resolved it; on top of `Z2` it is 37.5%, and the shipped
+0.15 is validated.
+
+**Cost-scaling note:** the two `horizon` cells were given rollout counts scaled to equal simulated
+ticks per move (1262 for `horizon=32`, 1143 for `horizon=52`, against 1200 at 42), exactly as
+sections 3 and 11 did, so they are compared at equal CPU rather than equal rollouts.
+
+### 23.5 The discount gradient, and where it stops
+
+Putting every discount measurement in this notebook on one axis (all measured against whatever
+the contemporaneous base was, so read the direction rather than the absolute levels):
+
+| `discount` | measured | result |
+|---|---|---|
+| 1.00 | session 1, vs Litten base | **28.7%** [20.0, 39.5] |
+| 0.99 | this session, vs Z base | **41.7%** [24.5, 61.2] |
+| 0.97 | *shipped since Litten* | — |
+| 0.93 | this session, vs Z base | **71.9%** pooled over 64 games, replicated on two seeds |
+| 0.90 | this session, vs **Z2** (which already has 0.93) | 66.7% [46.7, 82.0] |
+
+The gradient is monotone and steep, and it does not obviously stop at 0.93 — `0.90` on top of
+`0.93` is another 66.7%, though its CI includes 50%. A dedicated map (`0.90 / 0.86 / 0.80` against
+`Z2`, virgin seed 777007) is running to find where it turns over.
+
+Worth saying plainly what this means about the previous three sessions: **`discount` is the single
+most valuable hyper-parameter in this agent and it had never been searched downwards.** Session 1
+tested `1.0`, found it catastrophic, and concluded the shipped `0.97` was "a real, well-chosen
+default" (section 2). That inference was one-sided — it established the parameter mattered
+enormously without establishing the shipped value was near the optimum. Two sessions of tuning
+then treated it as settled.
+
+### 23.6 AntiCat round 3 — rebuilt against Incineroar-Z, still finds nothing
+
+Strongest exploiter designs re-run against the two-change configuration, `fixed=1200` both sides,
+**virgin seed 777005**, 24 games per cell.
+
+| AntiCat configuration | W-L | AntiCat win rate vs Incineroar-Z | Wilson 95% CI |
+|---|---|---|---|
+| control — peer search, no counter-knowledge (a mirror) | 13-11 | 54.2% | [35.1%, 72.1%] |
+| E1 favourable interception | 10-14 | 41.7% | [24.5%, 61.2%] |
+| E5 delayed snipe (take the neutral after they pay for it) | 11-13 | 45.8% | [27.9%, 64.9%] |
+
+**No configuration of the adversary beats Incineroar-Z**, and the ordering is the same as it was
+against Incineroar: the mirror is the strongest "exploiter" and every override subtracts. The
+control landing at 54.2% (a mirror should be 50%) is the instrument's calibration and is within
+noise at n = 24.
+
+The full before/after for the deliverable the brief asked for:
+
+| | vs **Incineroar** | vs **Incineroar-Z** |
+|---|---|---|
+| strongest exploiter found | **75.0%** [55.1, 88.0] *SIG* | **41.7-54.2%**, nothing significant |
+
+The exploitable surface that existed is closed, and three rounds of deliberately adversarial
+design against the patched agent produced no replacement for it.
+
+### 23.7 `discount = 0.90` does NOT replicate — 0.93 is the value to ship
+
+| Seed | n | `discount=0.90` vs `Z2` (which has 0.93) | Wilson 95% CI |
+|---|---|---|---|
+| 777003 (re-sweep) | 24 | 66.7% | [46.7%, 82.0%] |
+| **777007 (virgin, dedicated map)** | 30 | **40.0%** | [24.6%, 57.7%] |
+| pooled | 54 | **51.9%** | [38.9%, 64.6%] |
+
+Flat. The gradient that ran 1.0 -> 0.99 -> 0.97 -> 0.93 stops at 0.93; going further buys nothing.
+This is the third time in this notebook that a promising screen cell evaporated on a virgin seed
+(section 11.3's `horizon=36`, 21.3's `evalPeriod=5`, and now this) and the second time in this
+session that spending ~20 minutes on a confirmation prevented a bad promotion.
+
+### 23.8 FINAL GATE — Incineroar-Z (`sizeFloor` + `discount=0.93`) vs Incineroar
+
+| Block | seed | W-L-D | Incineroar-Z win rate | Wilson 95% CI | seat P1 / P2 | CI excludes 50%? |
+|---|---|---|---|---|---|---|
+| 1 | 555020 | 104-16-0 | **86.7%** | [79.4%, 91.6%] | 88% / 85% | **yes** |
+| 2 | 555023 | 65-15-0 | **81.2%** | [71.3%, 88.3%] | 78% / 85% | **yes** |
+| **pooled** | — | **169-31-0** | **84.5%** | **[78.8%, 88.9%]** | — | **yes** |
+
+**200 mirrored games across two master seeds that no screen, ablation or earlier gate used, both
+individually significant, seat splits 78-88% on both sides.**
+
+| Gate condition | Required | Delivered | verdict |
+|---|---|---|---|
+| h2h vs Incineroar | CI excludes 50%, n >= 200, virgin seeds | **84.5%, CI [78.8%, 88.9%], n = 200** | **PASS** |
+| chained: each change beats the previous best | CI excludes 50% | `sizeFloor` vs Incineroar 70.0% (n=200); `discount=0.93` vs Incineroar+`sizeFloor` 71.9% (n=64, two seeds) | **PASS** |
+| regime transfer | evidence of transfer upward | `sizeFloor` 70.0% at 1200 -> **87.5%** at 2400 | **PASS** |
+| gauntlet | no regression | **96.3% -> 100.0%**, all four matchups swept | **PASS** |
+| qualifier | ~100% | 100.0% / 100.0%, AVG 100.0% over 100 games | **PASS** |
+| differential tests | green | green incl. `FastSimDiffTest` | **PASS** |
+| websocket smoke + two-phase session | work end to end | both pass, ramp at game 13, worst league round trip 130.5 ms of 200 | **PASS** |
+| exploitable surface | report before/after | strongest adversary **75.0% -> nothing significant** | **PASS** |
+| session adaptation | CI excludes 50% | 52.1% vs 50.0% | **FAIL — not shipped** |

@@ -133,6 +133,85 @@ class RheaAgent(
      * One shortened tick out of 2000 is free; a timeout is not.
      */
     val firstMoveFraction: Double = 1.0,
+    /**
+     * Extra ships added to a "just enough" attack, on top of `defence-at-arrival + 1`.
+     *
+     * The FRACS = -1.0 decode sizes a capture at exactly the defence it can see, which is
+     * correct against an opponent that does nothing and catastrophic against one that answers:
+     * two ships shipped into the target after we commit destroys the entire fleet. Since
+     * `oppModel = "none"` the search cannot discover this for itself - every rollout it runs
+     * says the defender is asleep - so the allowance has to be injected from outside the search.
+     *
+     * Defaults to 0.0, which reproduces Litten/Torracat/Incineroar bit-for-bit.
+     */
+    val attackMargin: Double = 0.0,
+    /**
+     * Extra ships added to a reinforcement on top of `deficit + 1`. Same argument in the mirror:
+     * a defence sized at exactly the incoming fleet is beaten by an attacker who added anything
+     * at all. Defaults to 0.0.
+     */
+    val reinforceMargin: Double = 0.0,
+    /**
+     * Count fleets already in flight when estimating a target's defence at arrival.
+     *
+     * There is an asymmetry in the shipped agent that is a plain accuracy bug rather than a
+     * tuning choice: [Worker.reinforceTarget] nets both sides' in-flight fleets when it works
+     * out how badly one of our own planets is threatened, but [Worker.selectTargets] - which
+     * decides what to attack and, through `tgtDef`, how many ships to send - looks only at the
+     * garrison and its growth. So we systematically under-size attacks on a planet the
+     * opponent is already reinforcing, and over-value a planet our own fleet is already about
+     * to take. Both are visible in the GameState we are handed; nothing has to be predicted.
+     *
+     * Defaults to false so every configuration in this notebook still reproduces.
+     */
+    val targetInflight: Boolean = false,
+    /**
+     * Never launch an attack that cannot beat the defence it is aimed at.
+     *
+     * `FRACS = [0.25, 0.5, 0.75, 1.0, -1.0]`. Only the last entry, the "just enough" decode,
+     * looks at the target at all; the other **four out of five** size the fleet as a fraction of
+     * the SOURCE's garrison and never compare it to anything. A gene drawn uniformly therefore
+     * produces a defence-blind fleet size 80% of the time.
+     *
+     * Measured consequence (section 16.4, from a tick-by-tick replay): **49.5% of the agent's
+     * launches carry fewer ships than the target's current garrison**, and section 16.2 measured
+     * 48% of arriving offensive fleets being repelled. Those are the same number seen from two
+     * directions.
+     *
+     * With this on, a fraction decode is raised to `defence-at-arrival + 1 + attackMargin` when
+     * the source can afford it, and is cancelled outright when it cannot - the gene becomes a
+     * no-op and the search spends that tick on something else. Given that the agent has a free
+     * launch slot on only about a third of ticks (section 16.2), cancelling a doomed launch is
+     * not a lost move, it is a slot kept.
+     *
+     * Defaults to false so every configuration in this notebook still reproduces.
+     */
+    val sizeFloor: Boolean = false,
+    /**
+     * The fleet-size alphabet a gene's third locus decodes through.
+     *
+     *  - `"blind"` (default, reproduces every earlier configuration): `FRACS`, i.e. four
+     *    fractions of the SOURCE's garrison plus one "just enough".
+     *  - `"aware"`: five sizes all expressed relative to what the TARGET actually needs.
+     *
+     * The motivation is what [sizeFloor] revealed rather than what it fixed. With `sizeFloor` on,
+     * any fraction below the floor is raised to it, so `0.25` and `0.5` mostly collapse onto the
+     * same value and the effective alphabet has degenerated to roughly {floor, 0.75 x garrison,
+     * garrison}. Three of five gene values now mean the same thing, which wastes the search's
+     * resolution. `"aware"` spends those five values on distinctions that still exist once the
+     * floor is in place: how much margin above the required amount to send.
+     */
+    val fracSet: String = "blind",
+    /**
+     * Skip a target that our own in-flight fleets already suffice to take, WITHOUT also inflating
+     * the estimated defence by the opponent's in-flight fleets.
+     *
+     * `targetInflight` did both at once and screened negative twice (EXPERIMENTS.md 20.1), but the
+     * waste it was aimed at is real and was observed directly: seven launches and 51 ships sent at
+     * a three-ship planet because `selectTargets` never looks at what we already have in the air
+     * (16.7). This isolates the half of the change with the evidence behind it.
+     */
+    val inflightDedup: Boolean = false,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -194,6 +273,51 @@ class RheaAgent(
             epochs = epochs,
         )
 
+        /**
+         * The counter-hardened competition configuration ("Incineroar-Z").
+         *
+         * Incineroar plus exactly two changes:
+         *
+         *  1. [sizeFloor] - a fleet is never launched at a size that cannot take the planet it is
+         *     aimed at. It is raised to `defence-at-arrival + 1` when the source can afford it,
+         *     and cancelled otherwise.
+         *  2. `discount = 0.93` instead of 0.97 - the rollout's per-evaluation-point discount.
+         *     The shipped 0.97 was validated by session 1 only against 1.0 (turning it off costs
+         *     21 points); no sweep before this one tried a value *below* it. The gradient is
+         *     monotone: 0.93 > 0.97 > 0.99 (41.7%) > 1.0 (28.7%).
+         *
+         * The defect it fixes was found by per-game forensics rather than by sweeping
+         * (EXPERIMENTS.md sections 16.2-16.7): four of the five `FRACS` entries size a fleet as a
+         * fraction of the SOURCE and never look at the target, so **49.5% of launches were
+         * under-strength at launch** and **48-51% of arriving offensive fleets were repelled** -
+         * the same number measured independently against the gauntlet, against a mirror, and by
+         * replaying a game tick by tick.
+         *
+         * Gates, all on master seeds no screen used:
+         *  - `sizeFloor` alone: **70.0%** over 200 mirrored games vs Incineroar, CI
+         *    [63.3%, 75.9%] (72.0% / 68.0% on two seeds, each individually significant), and
+         *    **87.5%** at double the rollout budget. Sections 20.3, 20.4.
+         *  - both changes: **86.7%** over 120 mirrored games vs Incineroar, CI [79.4%, 91.6%],
+         *    seat split 88%/85%. Section 23.1.
+         *
+         * Deliberately NOT included: `atkMargin` (screened the same but addresses a hypothesis
+         * the ablation refuted), `inflight` (negative twice), `macro=2` (flat), and every
+         * AntiCat-inspired override (all negative, section 19).
+         */
+        fun incineroarZ(timeBudgetMillis: Long, threads: Int = 1, epochs: Int = 1): RheaAgent = RheaAgent(
+            timeBudgetMillis = timeBudgetMillis,
+            horizon = 42,
+            reinforce = true,
+            oppModel = "none",
+            useOpponentModel = false,
+            warmup = true,
+            firstMoveFraction = 0.6,
+            sizeFloor = true,
+            discount = 0.93,
+            threads = threads,
+            epochs = epochs,
+        )
+
         /** last entry is the special "send just enough to take it" option */
         val FRACS = doubleArrayOf(0.25, 0.5, 0.75, 1.0, -1.0)
         const val GENE_SIZE = 3
@@ -223,6 +347,7 @@ class RheaAgent(
     /** target gene alphabet: the real ranks plus, optionally, one "reinforce" symbol */
     private val tgtValues = tgtRanks + if (reinforce) 1 else 0
     private val myTailDefends = myTail.lowercase() == "defend"
+    private val targetAware = fracSet.lowercase() == "aware"
 
     private val oppCodes: IntArray =
         if (!useOpponentModel) intArrayOf(OPP_NONE) else parseOppModel(oppModel)
@@ -259,6 +384,22 @@ class RheaAgent(
 
     /** The per-move budget currently in force (see [setTimeBudgetMillis]). */
     fun currentBudgetMillis(): Long = budgetMs
+
+    /**
+     * Margins actually in force. Mutable for the same reason the budget is: they are the lever
+     * a cross-game opponent model has to pull (see [ours.SessionAdaptiveAgent]). Written
+     * between games, read inside the rollout.
+     */
+    @Volatile
+    private var atkMarginEff: Double = attackMargin
+
+    @Volatile
+    private var defMarginEff: Double = reinforceMargin
+
+    fun setAttackMargin(x: Double) { atkMarginEff = x.coerceAtLeast(0.0) }
+    fun setReinforceMargin(x: Double) { defMarginEff = x.coerceAtLeast(0.0) }
+    fun currentAttackMargin(): Double = atkMarginEff
+    fun currentReinforceMargin(): Double = defMarginEff
 
     /** growth weight in force for the current move: growthFactor x ticks left after the horizon */
     private var gwEff = 0.0
@@ -424,6 +565,10 @@ class RheaAgent(
         /** per-planet net incoming enemy ships, used by the defensive opponent model */
         var incoming: DoubleArray = DoubleArray(0)
 
+        /** per-planet ships in flight, split by side, for [targetInflight] */
+        var inflightOpp: DoubleArray = DoubleArray(0)
+        var inflightMine: DoubleArray = DoubleArray(0)
+
         fun reset() {
             sim = null
             root = null
@@ -438,6 +583,8 @@ class RheaAgent(
             sim = fresh
             root = fresh.newSnapshot()
             incoming = DoubleArray(fresh.n)
+            inflightOpp = DoubleArray(fresh.n)
+            inflightMine = DoubleArray(fresh.n)
             haveGenome = false
             return fresh
         }
@@ -634,12 +781,38 @@ class RheaAgent(
             val slot = if (tRank < nTgt) tRank else nTgt - 1
             val dst = tgtIdx[slot]
             val avail = s.ships[src]
+
+            if (targetAware) {
+                // Every option is expressed relative to what the target needs, so all five gene
+                // values stay distinct once sizeFloor is in force (see [fracSet]).
+                val need = tgtDef[slot] + 1.0 + atkMarginEff
+                if (need > avail) return false
+                val n2 = when (g[b + 2]) {
+                    0 -> need                                   // exact
+                    1 -> need + 2.0                             // exact + a small fixed margin
+                    2 -> need * 1.25 + 1.0                      // exact + proportional margin
+                    3 -> need + 0.5 * (avail - need)            // halfway to everything
+                    else -> avail                               // everything
+                }
+                val num2 = if (n2 > avail) avail else n2
+                if (num2 <= 0.0) return false
+                decSrc = src
+                decDst = dst
+                decNum = num2
+                return true
+            }
+
             val fr = FRACS[g[b + 2]]
             var num = if (fr > 0.0) {
-                avail * fr
+                val raw = avail * fr
+                if (sizeFloor) {
+                    val need = tgtDef[slot] + 1.0 + atkMarginEff
+                    // raise to a size that actually takes the planet, or cancel the launch
+                    if (raw < need) { if (need <= avail) need else 0.0 } else raw
+                } else raw
             } else {
                 // "just enough": defence plus a small margin, capped at what we have
-                val need = tgtDef[slot] + 1.0
+                val need = tgtDef[slot] + 1.0 + atkMarginEff
                 if (need >= avail) avail else need
             }
             if (num <= 0.0) return false
@@ -682,7 +855,7 @@ class RheaAgent(
             }
             if (best < 0) return false
             val avail = s.ships[src]
-            var num = bestDeficit + 1.0
+            var num = bestDeficit + 1.0 + defMarginEff
             if (num > avail) num = avail
             if (num <= 0.0) return false
             decSrc = src
@@ -722,6 +895,15 @@ class RheaAgent(
             var cnt = 0
             val n = s.n
             val base = src * n
+            if (targetInflight || inflightDedup) {
+                java.util.Arrays.fill(inflightOpp, 0.0)
+                java.util.Arrays.fill(inflightMine, 0.0)
+                for (i in 0 until n) {
+                    val d = s.tDest[i]
+                    if (d < 0) continue
+                    if (s.tOwner[i] == who) inflightMine[d] += s.tShips[i] else inflightOpp[d] += s.tShips[i]
+                }
+            }
             for (j in 0 until n) {
                 if (j == src) continue
                 val o = s.owner[j]
@@ -729,7 +911,20 @@ class RheaAgent(
                 // never launch ships that cannot land before the game ends: they are lost
                 if (!s.landsInTime(src, j)) continue
                 val ticks = s.arriveTicks[base + j]
-                val defence = if (o == FastSim.NEUTRAL) s.ships[j] else s.ships[j] + s.growth[j] * ticks
+                var defence = if (o == FastSim.NEUTRAL) s.ships[j] else s.ships[j] + s.growth[j] * ticks
+                // dedup only: a planet our own fleets already take is not a target, but the
+                // defence estimate is left alone (see [inflightDedup])
+                if (inflightDedup && !targetInflight && inflightMine[j] > defence) continue
+                if (targetInflight) {
+                    // fleets the OTHER side already has in the air make this harder, and are
+                    // plainly visible in the state - the shipped estimator simply ignores them
+                    defence += inflightOpp[j]
+                    // ...and a planet our own fleet is already big enough to take is not a
+                    // target at all. Committing a second transporter to it would burn one of
+                    // the few free launch slots we have (section 16.1: we are slot-locked ~2/3
+                    // of all ticks) for nothing.
+                    if (inflightMine[j] > defence) continue
+                }
                 val v = (s.growth[j] * 1000.0 + 1.0) / ((defence + 2.0) * (ticks + 8.0))
                 var pos: Int
                 if (cnt < tgtRanks) {

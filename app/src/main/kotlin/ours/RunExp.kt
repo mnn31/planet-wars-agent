@@ -8,8 +8,13 @@ import games.planetwars.core.GameStateFactory
 import games.planetwars.core.Player
 import games.planetwars.agents.random.CarefulRandomAgent
 import ours.harness.AgentFactory
+import ours.harness.ForensicRunner
+import ours.harness.GameRecord
 import ours.harness.MatchRunner
+import ours.harness.SessionRunner
 import ours.harness.Wilson
+import ours.harness.deriveSeed
+import ours.sparring.AntiCatAgent
 import ours.sparring.GalacticArmadaAgent
 import ours.sparring.PassivePuncherAgent
 import ours.sparring.TitansHeuristicAgent
@@ -69,7 +74,21 @@ data class RheaCfg(
     val myTail: String = "tail",
     val firstMoveFraction: Double = 1.0,
     val pop: Int = 1,
+    val atkMargin: Double = 0.0,
+    val defMargin: Double = 0.0,
+    val targetInflight: Boolean = false,
+    val sizeFloor: Boolean = false,
+    val fracSet: String = "blind",
+    val inflightDedup: Boolean = false,
+    // ---- session-adaptive wrapper (ours/SessionAdaptiveAgent.kt) ----
+    val adapt: Boolean = false,
+    val adaptFrom: Int = 4,
+    val adaptAtk: Double = 4.0,
+    val adaptDef: Double = 2.0,
+    val adaptReactive: Double = 0.20,
+    val adaptVerbose: Boolean = false,
 ) {
+    /** The bare search agent. */
     fun build(seed: Long?): RheaAgent = RheaAgent(
         timeBudgetMillis = budget, horizon = horizon, macroTicks = macro, tailTicks = tail,
         growthFactor = growth, growthWeightCap = growthCap, planetWeight = planetW,
@@ -79,7 +98,21 @@ data class RheaCfg(
         srcRanks = src, tgtRanks = tgt, fixedRollouts = fixed, oppModel = opp, oppAgg = agg,
         threads = threads, epochs = epochs, warmup = warmup, reinforce = reinforce, myTail = myTail,
         firstMoveFraction = firstMoveFraction, pop = pop,
+        attackMargin = atkMargin, reinforceMargin = defMargin, targetInflight = targetInflight,
+        sizeFloor = sizeFloor, fracSet = fracSet, inflightDedup = inflightDedup,
     )
+
+    /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
+    fun buildAgent(seed: Long?): PlanetWarsAgent {
+        val r = build(seed)
+        if (!adapt) return r
+        return SessionAdaptiveAgent(
+            inner = r, rhea = r, adaptFromGame = adaptFrom,
+            reactiveThreshold = adaptReactive,
+            reactiveAttackMargin = adaptAtk, aggressiveReinforceMargin = adaptDef,
+            verbose = adaptVerbose,
+        )
+    }
 }
 
 fun parseCfg(spec: String): RheaCfg {
@@ -115,6 +148,18 @@ fun parseCfg(spec: String): RheaCfg {
             "myTail" -> c.copy(myTail = v)
             "firstMove" -> c.copy(firstMoveFraction = v.toDouble())
             "pop" -> c.copy(pop = v.toInt())
+            "atkMargin" -> c.copy(atkMargin = v.toDouble())
+            "defMargin" -> c.copy(defMargin = v.toDouble())
+            "inflight" -> c.copy(targetInflight = v.toBoolean())
+            "sizeFloor" -> c.copy(sizeFloor = v.toBoolean())
+            "fracSet" -> c.copy(fracSet = v)
+            "dedup" -> c.copy(inflightDedup = v.toBoolean())
+            "adapt" -> c.copy(adapt = v.toBoolean())
+            "adaptFrom" -> c.copy(adaptFrom = v.toInt())
+            "adaptAtk" -> c.copy(adaptAtk = v.toDouble())
+            "adaptDef" -> c.copy(adaptDef = v.toDouble())
+            "adaptReactive" -> c.copy(adaptReactive = v.toDouble())
+            "adaptVerbose" -> c.copy(adaptVerbose = v.toBoolean())
             else -> throw IllegalArgumentException("unknown config key '$kRaw'")
         }
     }
@@ -228,6 +273,91 @@ private fun sparringField(): List<Pair<String, AgentFactory>> = listOf(
 )
 
 /**
+ * Parse an AntiCat spec into a factory.
+ *
+ *   anticat                                   standalone one-ply exploiter, all defaults
+ *   anticat:attackMargin=4,intercept=false    standalone, knobs overridden
+ *   anticat:~fixed=2400,horizon=42,...        HYBRID: knobs default, RHEA base after the '~'
+ *   anticat:paybackGate=false~fixed=2400,...  hybrid with knobs
+ *
+ * The '~' separates AntiCat's own knobs from the RheaAgent configuration used as the
+ * offensive proposal generator, because both halves use comma-separated key=value.
+ */
+fun antiCatFactory(spec: String): AgentFactory {
+    var intercept = true
+    var favourableOnly = true
+    var defenceMargin = 2.0
+    var attackMargin = 2.0
+    var reinforceAllowance = 1.0
+    var lockoutBonus = 8.0
+    var paybackGate = true
+    var upgradeAttacks = true
+    var vetoUnderpowered = false
+    var delayedSnipe = false
+    var minSource = 4.0
+    var reserve = 1.0
+    val body = spec.substringAfter(':', "")
+    val knobs = body.substringBefore('~')
+    val baseSpec = if (body.contains('~')) body.substringAfter('~') else null
+    for (tok in knobs.split(',')) {
+        if (tok.isBlank()) continue
+        val (k, v) = tok.split('=', limit = 2)
+        when (k.trim()) {
+            "intercept" -> intercept = v.toBoolean()
+            "favourableOnly" -> favourableOnly = v.toBoolean()
+            "defenceMargin" -> defenceMargin = v.toDouble()
+            "attackMargin" -> attackMargin = v.toDouble()
+            "reinforceAllowance" -> reinforceAllowance = v.toDouble()
+            "lockoutBonus" -> lockoutBonus = v.toDouble()
+            "paybackGate" -> paybackGate = v.toBoolean()
+            "upgradeAttacks" -> upgradeAttacks = v.toBoolean()
+            "vetoUnderpowered" -> vetoUnderpowered = v.toBoolean()
+            "delayedSnipe" -> delayedSnipe = v.toBoolean()
+            "minSource" -> minSource = v.toDouble()
+            "reserve" -> reserve = v.toDouble()
+            else -> throw IllegalArgumentException("unknown anticat key '$k'")
+        }
+    }
+    val baseCfg = baseSpec?.let { parseCfg(it) }
+    val counter = AtomicInteger()
+    val seedBase = spec.hashCode().toLong() * 0x9E3779B97F4A7C15uL.toLong()
+    return {
+        AntiCatAgent(
+            base = baseCfg?.build(seedBase + counter.getAndIncrement() * 0x100000001B3L),
+            intercept = intercept, favourableOnly = favourableOnly, defenceMargin = defenceMargin,
+            attackMargin = attackMargin, reinforceAllowance = reinforceAllowance,
+            lockoutBonus = lockoutBonus, paybackGate = paybackGate,
+            upgradeAttacks = upgradeAttacks, vetoUnderpowered = vetoUnderpowered,
+            delayedSnipe = delayedSnipe,
+            minSourceShips = minSource, sourceReserve = reserve,
+        ) as PlanetWarsAgent
+    }
+}
+
+/**
+ * Resolve an opponent spec to (displayName, factory).
+ *   titans | armada | puncher | greedy | careful
+ *   anticat[:k=v,...]
+ *   rhea:<rheaCfg>              e.g. rhea:fixed=2400,horizon=42,...
+ */
+fun namedOpponent(spec: String): Pair<String, AgentFactory> {
+    val head = spec.substringBefore(':').lowercase()
+    return when (head) {
+        "titans", "titansheuristic" -> "TitansHeuristic" to { TitansHeuristicAgent() as PlanetWarsAgent }
+        "armada", "galacticarmada" -> "GalacticArmada" to { GalacticArmadaAgent() as PlanetWarsAgent }
+        "puncher", "passivepuncher" -> "PassivePuncher" to { PassivePuncherAgent() as PlanetWarsAgent }
+        "greedy", "greedyheuristic" -> "GreedyHeuristic" to { GreedyHeuristicAgent() as PlanetWarsAgent }
+        "careful", "carefulrandom" -> "CarefulRandom" to { CarefulRandomAgent() as PlanetWarsAgent }
+        "anticat" -> spec to antiCatFactory(spec)
+        "rhea" -> {
+            val cfg = spec.substringAfter(':')
+            "Rhea[$cfg]" to seededFactory(parseCfg(cfg), "OPP$cfg")
+        }
+        else -> throw IllegalArgumentException("unknown opponent '$spec'")
+    }
+}
+
+/**
  * Deterministic per-game agent seeds: each factory call gets the next seed in a fixed
  * sequence derived from the label, so a re-run of the same experiment sees the same
  * random stream even though the harness dispatches pairs across threads out of order.
@@ -235,7 +365,7 @@ private fun sparringField(): List<Pair<String, AgentFactory>> = listOf(
 private fun seededFactory(cfg: RheaCfg, label: String): AgentFactory {
     val counter = AtomicInteger()
     val base = label.hashCode().toLong() * 0x9E3779B97F4A7C15uL.toLong()
-    return { cfg.build(base + counter.getAndIncrement() * 0x100000001B3L) }
+    return { cfg.buildAgent(base + counter.getAndIncrement() * 0x100000001B3L) }
 }
 
 private fun bench(cfg: RheaCfg) {
@@ -405,6 +535,196 @@ fun main(args: Array<String>) {
             println(rc.line())
             println(rg.line())
             println("# QUALIFIER average = %.1f%% (gate 60%%)".format(50.0 * (rc.wrA + rg.wrA)))
+        }
+
+        // Head to head against any named opponent (sparring field, AntiCat, or another Rhea).
+        "vsx" -> {
+            val pairs = args[1].toInt()
+            val sa = args[2]
+            val (oname, of) = namedOpponent(args[3])
+            val r = runMatch("A[$sa]", seededFactory(parseCfg(sa), "A$sa"), oname, of, pairs, seed, conc)
+            println(r.line())
+            println("# significant = ${significantlyBetter(r)}")
+        }
+
+        // Screen several Rhea configs against one named opponent, interleaved in one process.
+        "vsxsweep" -> {
+            val pairs = args[1].toInt()
+            val (oname, of) = namedOpponent(args[2])
+            println("# screening vs $oname, $pairs pairs (${pairs * 2} games) each")
+            for (i in 3 until args.size) {
+                val spec = args[i]
+                val r = runMatch("[$spec]", seededFactory(parseCfg(spec), "A$spec"), oname, of, pairs, seed, conc)
+                println(r.line())
+            }
+        }
+
+        // Screen several AntiCat configs against ONE Rhea config (the exploiter sweep).
+        "exploitsweep" -> {
+            val pairs = args[1].toInt()
+            val spec = args[2]
+            println("# AntiCat variants vs Rhea[$spec], $pairs pairs (${pairs * 2} games) each")
+            for (i in 3 until args.size) {
+                val (oname, of) = namedOpponent(args[i])
+                val r = runMatch(oname, of, "Rhea[$spec]", seededFactory(parseCfg(spec), "B$spec"), pairs, seed, conc)
+                println(r.line())
+            }
+        }
+
+        /*
+         * Per-game forensics: play <cfg> against every listed opponent and dump one fully
+         * provenanced record per game (params, seed, seat, outcome, trajectory, action stats)
+         * to a TSV. This is what turns "we lose 23% to X" into "we lose to X in this way".
+         */
+        "forensics" -> {
+            val pairs = args[1].toInt()
+            val spec = args[2]
+            val outPath = args[3]
+            val cfg = parseCfg(spec)
+            val oppSpecs = if (args.size > 4) args.drop(4) else listOf("titans", "armada", "puncher", "greedy", "self")
+            val file = java.io.File(outPath)
+            file.parentFile?.mkdirs()
+            val w = java.io.PrintWriter(java.io.BufferedWriter(java.io.FileWriter(file)))
+            w.println(GameRecord.HEADER)
+            val lock = Object()
+            println("# forensics: Rhea[$spec] vs ${oppSpecs.joinToString(",")}, $pairs pairs each -> $outPath")
+            for (osRaw in oppSpecs) {
+                // "<opponent>*<pairs>" overrides the default pair count for that cell, so the
+                // saturated matchups do not cost the same as the informative ones.
+                val os = osRaw.substringBefore('*')
+                val nPairs = osRaw.substringAfter('*', "").toIntOrNull() ?: pairs
+                val (oname, of) = if (os == "self") "self" to seededFactory(cfg, "SELF$spec") else namedOpponent(os)
+                val fa = seededFactory(cfg, "A$spec")
+                val pool = Executors.newFixedThreadPool(conc)
+                val done = AtomicInteger()
+                val recs = pool.invokeAll((0 until nPairs).map { idx ->
+                    Callable {
+                        val r = ForensicRunner.playPairTraced("Rhea[$spec]", oname, idx, fa, of, seed, null)
+                        val d = done.incrementAndGet()
+                        if (d % 5 == 0) System.err.println("    ... $oname $d/$nPairs pairs")
+                        r
+                    }
+                }).map { it.get() }.flatten()
+                pool.shutdown()
+                var wins = 0
+                synchronized(lock) {
+                    for (r in recs) { w.println(r.toLine()); if (r.aWon) wins++ }
+                    w.flush()
+                }
+                System.err.println("DONE $oname")
+                val (lo, hi) = Wilson.interval(wins.toDouble(), recs.size)
+                println("%-24s  %3d-%3d of %3d  WR=%5.1f%%  CI=[%.1f%%, %.1f%%]".format(
+                    oname, wins, recs.size - wins, recs.size, 100.0 * wins / recs.size, 100 * lo, 100 * hi))
+            }
+            w.close()
+        }
+
+        /*
+         * Cross-game session test (intel.md A.11): ONE agent object per side plays a whole
+         * block of games against ONE opponent object, exactly as a league pairing does.
+         * usage: session <sessions> <gamesPerSession> <cfgA> <oppSpec1> [<oppSpec2> ...]
+         * Every listed opponent gets its own set of sessions; seats alternate game to game.
+         */
+        "session" -> {
+            val nSessions = args[1].toInt()
+            val gamesPer = args[2].toInt()
+            val sa = args[3]
+            val cfgA = parseCfg(sa)
+            val oppSpecs = args.drop(4)
+            println("# session test: A[$sa], $nSessions sessions x $gamesPer games vs ${oppSpecs.joinToString(",")}")
+            var totW = 0
+            var totN = 0
+            for (os in oppSpecs) {
+                val (oname, of) = if (os.startsWith("self")) "self" to seededFactory(cfgA, "SELF$sa") else namedOpponent(os)
+                val pool = Executors.newFixedThreadPool(conc)
+                val results = pool.invokeAll((0 until nSessions).map { sIdx ->
+                    Callable {
+                        SessionRunner.runSession(
+                            seededFactory(cfgA, "A$sa$sIdx")(), of(), gamesPer,
+                            deriveSeed(seed, 7919 * (sIdx + 1) + os.hashCode())
+                        )
+                    }
+                }).map { it.get() }
+                pool.shutdown()
+                val wins = results.sumOf { it.first }
+                val n = results.sumOf { it.second }
+                val (lo, hi) = Wilson.interval(wins.toDouble(), n)
+                println("%-28s  %3d-%3d of %3d  WR=%5.1f%%  CI=[%.1f%%, %.1f%%]".format(
+                    oname, wins, n - wins, n, 100.0 * wins / n, 100 * lo, 100 * hi))
+                totW += wins; totN += n
+            }
+            val (lo, hi) = Wilson.interval(totW.toDouble(), totN)
+            println("# SESSION TOTAL %d-%d of %d  WR=%.1f%%  CI=[%.1f%%, %.1f%%]".format(
+                totW, totN - totW, totN, 100.0 * totW / totN, 100 * lo, 100 * hi))
+        }
+
+        /*
+         * Replay one recorded game tick by tick from its provenance fields.
+         * usage: replay <masterSeed> <pair> <swap> <cfgA> <oppSpec>
+         * Prints every launch by either side with the defence it was sized against, and every
+         * arrival with whether it succeeded - i.e. exactly the sequence a loss taxonomy needs.
+         */
+        "replay" -> {
+            val ms = args[1].toLong()
+            val pair = args[2].toInt()
+            val swap = args[3].toInt()
+            val sa = args[4]
+            val (oname, of) = if (args[5] == "self") "self" to seededFactory(parseCfg(sa), "SELF$sa")
+            else namedOpponent(args[5])
+            val (params, map) = ForensicRunner.mapFor(ms, pair, null)
+            println("# replay seed=$ms pair=$pair swap=$swap  planets=${params.numPlanets} " +
+                    "speed=%.3f neutral=%.3f maxTicks=${params.maxTicks}".format(
+                        params.transporterSpeed, params.initialNeutralRatio))
+            val aIsP1 = swap == 0
+            val agA = seededFactory(parseCfg(sa), "A$sa")()
+            val agB = of()
+            val model = games.planetwars.core.ForwardModel(map.deepCopy(), params)
+            val p1 = if (aIsP1) agA else agB
+            val p2 = if (aIsP1) agB else agA
+            p1.prepareToPlayAs(Player.Player1, params)
+            p2.prepareToPlayAs(Player.Player2, params)
+            fun tag(pl: Player) = if ((pl == Player.Player1) == aIsP1) "US " else "OPP"
+            val n = map.planets.size
+            val fDest = IntArray(n) { -1 }
+            val fOwner = arrayOfNulls<Player>(n)
+            val fShips = DoubleArray(n)
+            val fWasOurs = BooleanArray(n)
+            while (!model.isTerminal()) {
+                val a1 = p1.getAction(model.state.deepCopy())
+                val a2 = p2.getAction(model.state.deepCopy())
+                for ((pl, a) in listOf(Player.Player1 to a1, Player.Player2 to a2)) {
+                    if (a.sourcePlanetId < 0 || a.destinationPlanetId < 0) continue
+                    val src = model.state.planets[a.sourcePlanetId]
+                    val dst = model.state.planets[a.destinationPlanetId]
+                    if (src.transporter != null || src.owner != pl || src.nShips < a.numShips) continue
+                    println("t=%4d %s LAUNCH %2d->%2d ships=%6.1f  (src had %6.1f, target %s ships=%6.1f growth=%.3f)"
+                        .format(model.state.gameTick, tag(pl), a.sourcePlanetId, a.destinationPlanetId,
+                            a.numShips, src.nShips, dst.owner, dst.nShips, dst.growthRate))
+                }
+                for (i in 0 until n) {
+                    val t = model.state.planets[i].transporter
+                    if (t == null) { fDest[i] = -1 } else {
+                        fDest[i] = t.destinationIndex; fOwner[i] = t.owner; fShips[i] = t.nShips
+                        fWasOurs[i] = model.state.planets[t.destinationIndex].owner == t.owner
+                    }
+                }
+                model.step(mapOf(Player.Player1 to a1, Player.Player2 to a2))
+                for (i in 0 until n) {
+                    val d = fDest[i]
+                    if (d < 0 || model.state.planets[i].transporter != null) continue
+                    val ow = fOwner[i] ?: continue
+                    val won = model.state.planets[d].owner == ow
+                    println("t=%4d %s ARRIVE %2d->%2d ships=%6.1f  %s  (planet now %s ships=%6.1f)%s"
+                        .format(model.state.gameTick, tag(ow), i, d, fShips[i],
+                            if (fWasOurs[i]) "reinforce" else if (won) "CAPTURED " else "REPELLED ",
+                            model.state.planets[d].owner, model.state.planets[d].nShips,
+                            if (!fWasOurs[i] && !won) "   <-- fleet wasted" else ""))
+                }
+            }
+            val s1 = model.getShips(Player.Player1)
+            val s2 = model.getShips(Player.Player2)
+            println("# END tick=${model.state.gameTick} P1=%.1f P2=%.1f winner=${model.getLeader()} " +
+                    "(A was ${if (aIsP1) "P1" else "P2"})".format(s1, s2))
         }
 
         else -> error("unknown mode $mode")

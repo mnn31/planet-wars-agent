@@ -33,7 +33,7 @@ private fun searchEpochs(): Int = envInt("AGENT_EPOCHS", 1)
 
 /** Builds the competition agent with its session-level time management attached. */
 fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
-    inner = RheaAgent.incineroar(
+    inner = RheaAgent.incineroarZ(
         timeBudgetMillis = qualifierBudgetMs(),
         threads = searchThreads(),
         epochs = searchEpochs(),
@@ -49,7 +49,7 @@ fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
  * (`agentClass.createInstance()`) inside [QuietGameAgentServer], which requires a class with no
  * required constructor arguments. It delegates every [PlanetWarsAgent] method straight through.
  *
- * The instance is [RheaAgent.incineroar] - the verified competition configuration, see
+ * The instance is [RheaAgent.incineroarZ] - the verified competition configuration, see
  * EXPERIMENTS.md - wrapped in [TwoPhaseRheaAgent] for the qualifier/league budget split.
  * RheaAgent's own constructor defaults still reproduce the original agent (Litten) so the
  * experiments stay reproducible, so the choice of configuration is made explicitly here.
