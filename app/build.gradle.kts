@@ -178,3 +178,11 @@ tasks.register<JavaExec>("runReplayDump") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
     args = (project.findProperty("args")?.toString() ?: "").split(" ").filter { it.isNotBlank() }
 }
+
+tasks.register<JavaExec>("verifyRheaProjection") {
+    // differential test of RheaAgent.projectDefence against the engine; see EXPERIMENTS.md 27.9
+    mainClass.set("ours.VerifyRheaProjectionKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) })
+    maxHeapSize = "2g"
+}

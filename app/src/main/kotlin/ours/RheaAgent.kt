@@ -283,6 +283,84 @@ class RheaAgent(
      * specific endgame mispricing rather than a tuning choice.
      */
     val planetWDecayTicks: Double = 0.0,
+    // ---- section 26: the elimination term, and its commensurability with the evaluation ----
+    /**
+     * Master switch for the terminal elimination term. `true` (default) reproduces every earlier
+     * configuration; `false` deletes the term outright and is the ABLATION arm — a term that
+     * fires in a fifth of committed rollouts is either load-bearing or pure noise, and until it
+     * is removed once nobody knows which.
+     */
+    val elimOn: Boolean = true,
+    /**
+     * Magnitude of the terminal elimination term, `+/-` this on the rollout's value.
+     *
+     * **The defect is commensurability, not tuning.** The shipped value is a hard-coded
+     * `100000.0`, and with [evalSquash] `= 1000` every evaluation inside a rollout lives in
+     * `(-1000, +1000)`, so a whole rollout's discounted delta sum is empirically a few thousand
+     * at most (section 26.2 measures the distribution). A term two orders of magnitude larger
+     * than the spread of everything it is added to is not a *weighted* term at all: it is
+     * **lexicographic**. In every rollout where it fires, the ordering of that candidate against
+     * every non-eliminating candidate is decided by this one bit, and all positional reasoning
+     * the evaluation did is discarded.
+     *
+     * `100000.0` (default) is bit-identical to every earlier configuration.
+     */
+    val elimBonus: Double = 100000.0,
+    /**
+     * Discount the elimination term by the rollout weight `w` in force when it fires.
+     *
+     * The shipped term is added **undiscounted**, so eliminating the opponent at rollout tick 10
+     * and at rollout tick 400 are worth exactly the same. Every other quantity in the rollout is
+     * discounted at [discount] per evaluation point; the one terminal objective is not, which
+     * means the objective is *indifferent to how fast it wins*. `false` (default) is the old
+     * behaviour.
+     */
+    val elimDiscount: Boolean = false,
+    /**
+     * Express game-end in the same units as the rest of the evaluation.
+     *
+     * When true the elimination term stops being an additive constant bolted onto the value and
+     * becomes the rollout's **final evaluation delta**: the terminal state is scored as though
+     * its evaluation were `+/-[elimBonus]`, passed through the same `S x tanh(e/S)` squash as
+     * every other evaluation point, and its delta against the previous evaluation is taken and
+     * discounted exactly like every other delta. With squashing on this saturates the tanh
+     * exactly — elimination becomes **the maximum achievable evaluation**, i.e. strictly the
+     * strongest signal available, without being the *only* signal. `false` (default) is the old
+     * additive constant.
+     */
+    val elimSquashIn: Boolean = false,
+    /**
+     * A **discounted speed bonus** added on top of the flat elimination term.
+     *
+     * This is the one region of the design space the rest of these parameters cannot reach, and
+     * section 26.4's arithmetic says why. Because the flat term (100,000) is 59x the largest
+     * value any rollout attains without it (1,688), the comparator is three disjoint tiers, and
+     * *any* magnitude that keeps them disjoint produces the identical ordering. So changing the
+     * magnitude cannot change a decision, and shrinking it far enough to matter destroys the tier
+     * structure altogether. The only remaining lever is the ordering **inside** the winning tier,
+     * which is currently by position alone ([elimDiscount] `= true` replaces it by speed alone,
+     * at a scale that swamps position).
+     *
+     * `value += sgn * elimBonus + elimSpeedW * w * sgn` keeps the tiers exactly as they are and
+     * orders within each tier by position **and** speed, blended at a scale the caller chooses.
+     * At `elimSpeedW ~ 2000` the two are comparable, which is the point.
+     *
+     * `0.0` (default) is bit-identical to every earlier configuration.
+     */
+    val elimSpeedW: Double = 0.0,
+    // ---- section 27: accuracy fixes of the sizeFloor family (NECROZMA.md section 7.1) ----
+    /**
+     * Use an exact arrival-time projection for a target's defence instead of extrapolating its
+     * current garrison. See [Worker.selectTargets]. `false` (default) is bit-identical to every
+     * earlier configuration.
+     */
+    val projectDefence: Boolean = false,
+    /**
+     * Only propose a reinforcement that actually LANDS IN TIME, sized at the exact projected
+     * deficit at the step the planet is projected to fall. See [Worker.reinforceTargetGated].
+     * `false` (default) is bit-identical to every earlier configuration.
+     */
+    val reinforceGate: Boolean = false,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -451,6 +529,60 @@ class RheaAgent(
             epochs = epochs,
         )
 
+        /**
+         * The estimator-fixed competition configuration ("Wolfe's Incineroar").
+         *
+         * Masked Royal plus exactly one change: [projectDefence] `= true`, i.e. a target's
+         * defence is an **exact arrival-time projection** instead of an extrapolation of its
+         * current garrison.
+         *
+         * **What the defect was.** `selectTargets` priced every target as
+         * `ships[j] + growth[j] * ticks` and ignored every transporter already in the air — ours
+         * and theirs alike. Three consequences, all previously observed under other names:
+         * section 16.7's seven launches and 51 ships onto a planet one fleet of four would have
+         * taken (our own in-flight fleets never reduced the requirement); the **neutral surplus**
+         * being invisible, so a planet the opponent had just paid to open up was priced at its
+         * pre-capture garrison; and attacking into an inbound enemy reinforcement priced as
+         * though the reinforcement did not exist.
+         *
+         * The projection rolls each planet forward to the exact step our fleet would land on,
+         * through every fleet resolving strictly before it, leaving fleets that land on the same
+         * step to net simultaneously (the engine cancels them 1:1 before ownership is tested).
+         * A fleet landing *after* us is therefore correctly ignored — which is what separates
+         * this from `targetInflight`, the crude additive version that screened negative twice
+         * (EXPERIMENTS.md 20.1) by adding fleets that land a hundred ticks late.
+         *
+         * Gates, all on master seeds no screen used (EXPERIMENTS.md section 27.8):
+         *  - h2h vs Masked Royal: **61.5%** over 200 mirrored games, CI [54.6%, 68.0%], on two
+         *    seeds each individually significant (61.0% / 62.0%), all four seat readings 58-64%.
+         *  - transfer: positive at double the rollout budget.
+         *  - gauntlet **100.0%** (a clean sweep; Masked Royal dropped a game in the same matched
+         *    run), qualifier 100.0%, `FastSimDiffTest` green, `step()` untouched.
+         *  - vs Incineroar-Z **96.7%** where Masked Royal is 70.0% on the same seed.
+         *
+         * Deliberately NOT included: [reinforceGate], the arrival-gated reinforcement from the
+         * same dossier. It is **−18 points on its own** (31.7%, section 27.4) and worth nothing
+         * on top of the projection (62.0% against 61.0%). Section 27.4 explains the sign: a
+         * "late" reinforcement lands on a freshly-captured, thinly-held planet and is very often
+         * a cheap recapture, and inside a search with a forward model a hand-coded veto removes
+         * options the search was already pricing correctly.
+         */
+        fun wolfesIncineroar(timeBudgetMillis: Long, threads: Int = 1, epochs: Int = 1): RheaAgent = RheaAgent(
+            timeBudgetMillis = timeBudgetMillis,
+            horizon = 42,
+            reinforce = true,
+            oppModel = "none",
+            useOpponentModel = false,
+            warmup = true,
+            firstMoveFraction = 0.6,
+            sizeFloor = true,
+            discount = 0.93,
+            evalSquash = 1000.0,
+            projectDefence = true,
+            threads = threads,
+            epochs = epochs,
+        )
+
         /** last entry is the special "send just enough to take it" option */
         val FRACS = doubleArrayOf(0.25, 0.5, 0.75, 1.0, -1.0)
         const val GENE_SIZE = 3
@@ -460,6 +592,13 @@ class RheaAgent(
         const val OPP_TAIL = 2
         const val OPP_TITANS = 3
         const val OPP_DEFEND = 4
+
+        /**
+         * Upper bound on the relative arrival step examined when looking for the step at which
+         * one of our planets falls. Only the arrival steps of fleets already in the air are ever
+         * candidates, so this only has to exceed the longest flight on any league map.
+         */
+        const val LOSS_SCAN_LIMIT = 4096
 
         fun parseOppModel(spec: String): IntArray = spec.split('+').map {
             when (it.trim().lowercase()) {
@@ -545,6 +684,32 @@ class RheaAgent(
      */
     var planTrace: ValueTrace? = null
     var searchTrace: ValueTrace? = null
+
+    /**
+     * Test-only probes for `ours.VerifyRheaProjection`, the differential test of
+     * [projectDefence] against the engine. Never called from a match, and they touch only
+     * worker 0's scratch, so they must not be used while a search is running.
+     *
+     * [probeNeedToTake] returns exactly what `selectTargets` would put in `tgtDef` plus the
+     * `+1.0` capture margin, i.e. the number of ships the agent believes takes planet [dst].
+     */
+    fun probeNeedToTake(s: FastSim, who: Int, src: Int, dst: Int): Double? {
+        if (!s.landsInTime(src, dst)) return null
+        val w = workers[0]
+        w.buildEvents(s)
+        val ticks = s.arriveTicks[src * s.n + dst]
+        w.project(s, dst, ticks + 1, who)
+        if (w.projOwner == who) return null
+        // Mirror `selectTargets` exactly, including its final guard. A non-positive `need` means
+        // our own fleets landing on the SAME step already cover the defence (projOther is signed
+        // against us, so our simultaneous arrivals make it negative) - the planet is not a
+        // capture target at all, and `selectTargets` skips it.
+        val need = w.projShips + w.projOther + 1.0
+        return if (need <= 0.0) null else need
+    }
+
+    /** True if any transporter is currently inbound to [dst] (call after [probeNeedToTake]). */
+    fun probeHasTraffic(dst: Int): Boolean = workers[0].hasTraffic(dst)
 
     /** growth weight in force for the current move: growthFactor x ticks left after the horizon */
     private var gwEff = 0.0
@@ -727,6 +892,133 @@ class RheaAgent(
         val tgtIdx = IntArray(tgtRanks)
         val tgtVal = DoubleArray(tgtRanks)
         val tgtDef = DoubleArray(tgtRanks)
+
+        // ---- section 27: in-flight event index, for exact arrival-time projection ----
+        // Every transporter in flight, indexed by DESTINATION as an intrusive linked list, so a
+        // projection for planet j walks only the fleets actually aimed at j. Allocated lazily at
+        // the first use so a configuration with both flags off pays nothing at all.
+        private var evStep = IntArray(0)
+        private var evOwner = IntArray(0)
+        private var evShips = DoubleArray(0)
+        private var evNext = IntArray(0)
+        private var evHead = IntArray(0)
+
+        /** test-only: is any transporter inbound to [j]? Valid after [buildEvents]. */
+        fun hasTraffic(j: Int): Boolean = j < evHead.size && evHead[j] >= 0
+
+        /**
+         * Index the in-flight fleets by destination.
+         *
+         * FastSim semantics: in a `step()` call a transporter whose `tRemain` is 0 on entry
+         * arrives during that step, otherwise `tRemain` is decremented. So a transporter with
+         * `tRemain == r` resolves on relative step `r + 1`, and a fleet launched NOW gets
+         * `tRemain = arriveTicks[src*n+dst]` and therefore resolves on step `arriveTicks + 1`.
+         * The two are directly comparable, which is what makes the timing correct at all.
+         */
+        fun buildEvents(s: FastSim) {
+            val n = s.n
+            if (evHead.size < n) {
+                evStep = IntArray(n); evOwner = IntArray(n); evShips = DoubleArray(n)
+                evNext = IntArray(n); evHead = IntArray(n)
+            }
+            java.util.Arrays.fill(evHead, 0, n, -1)
+            for (i in 0 until n) {
+                val d = s.tDest[i]
+                if (d < 0) continue
+                evStep[i] = s.tRemain[i] + 1
+                evOwner[i] = s.tOwner[i]
+                evShips[i] = s.tShips[i]
+                evNext[i] = evHead[d]
+                evHead[d] = i
+            }
+        }
+
+        /** result of [project]; fields rather than an allocation, because this is the hot path */
+        var projOwner = 0
+        var projShips = 0.0
+        var projOther = 0.0
+
+        /**
+         * Roll planet [j] forward to the start of relative step [arrival]: through every inbound
+         * fleet resolving STRICTLY BEFORE `arrival`, plus the growth accruing up to it. The net
+         * ships landing at exactly `arrival` from OTHER fleets are returned separately in
+         * [projOther], signed so that positive means "extra defence against [who]".
+         *
+         * Fleets landing at exactly `arrival` are deliberately NOT resolved: they net
+         * simultaneously with the fleet being sized, and resolving them sequentially instead of
+         * simultaneously gives a different answer whenever a flip occurs. Owned planets grow
+         * before arrivals resolve; neutral planets never grow, and an enemy fleet of `X` landing
+         * on a neutral holding `G` leaves `X - G` — the "neutral surplus" the reference estimator
+         * cannot see at all.
+         */
+        fun project(s: FastSim, j: Int, arrival: Int, who: Int) {
+            var o = s.owner[j]
+            var sh = s.ships[j]
+            var other = 0.0
+            val g = s.growth[j]
+            if (evHead[j] < 0) {
+                if (o != FastSim.NEUTRAL) sh += g * arrival
+                projOwner = o; projShips = sh; projOther = 0.0
+                return
+            }
+            var last = 0
+            while (true) {
+                var next = Int.MAX_VALUE
+                var e = evHead[j]
+                while (e >= 0) {
+                    val st = evStep[e]
+                    if (st in (last + 1)..arrival && st < next) next = st
+                    e = evNext[e]
+                }
+                if (next == Int.MAX_VALUE) break
+                if (o != FastSim.NEUTRAL) sh += g * (next - last)
+                var p1 = 0.0
+                var p2 = 0.0
+                e = evHead[j]
+                while (e >= 0) {
+                    if (evStep[e] == next) {
+                        if (evOwner[e] == FastSim.P1) p1 += evShips[e] else p2 += evShips[e]
+                    }
+                    e = evNext[e]
+                }
+                if (next == arrival) {
+                    other = if (who == FastSim.P1) p2 - p1 else p1 - p2
+                    last = next
+                    break
+                }
+                if (o == FastSim.NEUTRAL) {
+                    val inc = p1 - p2
+                    sh -= kotlin.math.abs(inc)
+                    if (sh < 0) { o = if (inc > 0) FastSim.P1 else FastSim.P2; sh = -sh }
+                } else {
+                    sh += if (o == FastSim.P1) p1 - p2 else p2 - p1
+                    if (sh < 0) { o = 3 - o; sh = -sh }
+                }
+                last = next
+            }
+            if (o != FastSim.NEUTRAL && last < arrival) sh += g * (arrival - last)
+            projOwner = o; projShips = sh; projOther = other
+        }
+
+        /**
+         * The first relative step at or before [limit] at which planet [j] is projected to leave
+         * [who]'s hands under currently-visible fleets, or -1 if it never does.
+         */
+        fun firstLossStep(s: FastSim, who: Int, j: Int, limit: Int): Int {
+            var e = evHead[j]
+            if (e < 0) return -1
+            var bestStep = -1
+            while (e >= 0) {
+                val st = evStep[e]
+                if (st in 1..limit) {
+                    project(s, j, st, who)
+                    if (projOwner != who) { if (bestStep < 0 || st < bestStep) bestStep = st }
+                    else if (projOther > projShips) { if (bestStep < 0 || st < bestStep) bestStep = st }
+                }
+                e = evNext[e]
+            }
+            return bestStep
+        }
 
         // decoded action of the gene currently being applied
         var decSrc = -1
@@ -1007,6 +1299,7 @@ class RheaAgent(
          */
         fun reinforceTarget(s: FastSim, who: Int, src: Int): Boolean {
             val n = s.n
+            if (reinforceGate) return reinforceTargetGated(s, who, src)
             val other = 3 - who
             var anyThreat = false
             java.util.Arrays.fill(incoming, 0.0)
@@ -1028,6 +1321,53 @@ class RheaAgent(
                 val eta = s.arriveTicks[base + j]
                 val deficit = inc - (s.ships[j] + s.growth[j] * eta)
                 if (deficit > bestDeficit) { bestDeficit = deficit; best = j }
+            }
+            if (best < 0) return false
+            val avail = s.ships[src]
+            var num = bestDeficit + 1.0 + defMarginEff
+            if (num > avail) num = avail
+            if (num <= 0.0) return false
+            decSrc = src
+            decDst = best
+            decNum = num
+            return true
+        }
+
+        /**
+         * Arrival-gated reinforcement (defect (b) of NECROZMA.md section 7.1).
+         *
+         * The reference version above nets every enemy fleet inbound to `j` with **no reference
+         * to when any of them lands**, and then estimates the garrison it has to top up using
+         * *our own* travel time as the growth horizon. If their fleet lands in 3 ticks and ours
+         * needs 40, it launches anyway — and the ships arrive at a planet that changed hands 37
+         * ticks earlier. Because same-step arrivals cancel 1:1 before ownership is tested, and a
+         * fleet one step late is worth exactly nothing once the planet has flipped, that is a
+         * launch slot AND a fleet thrown away.
+         *
+         * This version finds the first step at which `j` is actually projected to fall, refuses
+         * to launch unless we can be there by then, and sizes the fleet at the exact projected
+         * deficit at that step. It needs no opponent model — every fleet it reasons about is
+         * already visible in the state.
+         */
+        fun reinforceTargetGated(s: FastSim, who: Int, src: Int): Boolean {
+            val n = s.n
+            buildEvents(s)
+            val base = src * n
+            var best = -1
+            var bestDeficit = 0.0
+            var bestValue = -1.0
+            for (j in 0 until n) {
+                if (j == src || s.owner[j] != who) continue
+                if (!s.landsInTime(src, j)) continue
+                val ourStep = s.arriveTicks[base + j] + 1
+                val loss = firstLossStep(s, who, j, LOSS_SCAN_LIMIT)
+                if (loss < 0) continue
+                if (ourStep > loss) continue      // cannot get there in time: keep the slot
+                project(s, j, loss, who)
+                val deficit = projOther - projShips
+                if (deficit <= 0.0) continue
+                val value = s.growth[j] * 1000.0 / (deficit + 1.0)
+                if (value > bestValue) { bestValue = value; bestDeficit = deficit; best = j }
             }
             if (best < 0) return false
             val avail = s.ships[src]
@@ -1071,6 +1411,41 @@ class RheaAgent(
             var cnt = 0
             val n = s.n
             val base = src * n
+            if (projectDefence) {
+                // Exact arrival-time projection (defect (a) of NECROZMA.md section 7.1). The
+                // reference estimator below extrapolates the CURRENT garrison and ignores every
+                // transporter in the air, ours and theirs alike. `targetInflight` tried to patch
+                // that by adding the opponent's in-flight ships unconditionally and screened
+                // negative twice - but that hack adds a fleet landing 100 ticks after us to the
+                // defence we have to beat. This projects each target forward to the exact step
+                // our fleet would land on, so a fleet that lands after us is correctly ignored,
+                // our own in-flight fleets correctly reduce the requirement, and the neutral
+                // surplus (an enemy fleet of X onto a neutral holding G leaves X - G) is visible.
+                buildEvents(s)
+                for (j in 0 until n) {
+                    if (j == src) continue
+                    if (!s.landsInTime(src, j)) continue
+                    val ticks = s.arriveTicks[base + j]
+                    project(s, j, ticks + 1, who)
+                    if (projOwner == who) continue          // already ours when we would land
+                    val defence = projShips + projOther
+                    if (defence + 1.0 <= 0.0) continue
+                    val v = (s.growth[j] * 1000.0 + 1.0) / ((defence + 2.0) * (ticks + 8.0))
+                    var pos: Int
+                    if (cnt < tgtRanks) {
+                        pos = cnt; cnt++
+                    } else {
+                        if (v <= tgtVal[tgtRanks - 1]) continue
+                        pos = tgtRanks - 1
+                    }
+                    while (pos > 0 && tgtVal[pos - 1] < v) {
+                        tgtVal[pos] = tgtVal[pos - 1]; tgtIdx[pos] = tgtIdx[pos - 1]
+                        tgtDef[pos] = tgtDef[pos - 1]; pos--
+                    }
+                    tgtVal[pos] = v; tgtIdx[pos] = j; tgtDef[pos] = defence
+                }
+                return cnt
+            }
             if (targetInflight || inflightDedup) {
                 java.util.Arrays.fill(inflightOpp, 0.0)
                 java.util.Arrays.fill(inflightMine, 0.0)
@@ -1352,6 +1727,8 @@ class RheaAgent(
             s.restore(rt)
             var value = 0.0
             var w = 1.0
+            /** what the elimination term contributed to this rollout; instrumentation only */
+            var elimContrib = 0.0
             // `tp > 0` is the true-terminal regime: no proxy evaluation at all, the rollout runs
             // to maxTicks and is scored on the actual win condition (see [trueTerminalTicks]).
             val tp = terminalPlayout
@@ -1399,9 +1776,20 @@ class RheaAgent(
                     for (i in 0 until s.n) {
                         if (s.owner[i] == me) hasMe = true else if (s.owner[i] == opp) hasOpp = true
                     }
-                    if (!hasOpp && hasMe) value += 100000.0
-                    else if (!hasMe) value -= 100000.0
-                    if (tr != null) { if (!hasOpp && hasMe) tr.elimWins++ else if (!hasMe) tr.elimLosses++ }
+                    // `isTerminal` is also true at the tick limit, where both sides may survive;
+                    // that case scores nothing here, exactly as it always has.
+                    val sgn = if (!hasOpp && hasMe) 1.0 else if (!hasMe) -1.0 else 0.0
+                    if (elimOn && sgn != 0.0) {
+                        // Default path (`elimSquashIn` off, `elimDiscount` off) is literally
+                        // `value += sgn * 100000.0`, i.e. bit-identical to every earlier config.
+                        val raw = if (elimSquashIn) sq(sgn * elimBonus) - prev else sgn * elimBonus
+                        elimContrib = (if (elimDiscount) w * raw else raw) + elimSpeedW * w * sgn
+                        value += elimContrib
+                    }
+                    if (tr != null) {
+                        if (sgn > 0) tr.elimWins++ else if (sgn < 0) tr.elimLosses++
+                        if (sgn != 0.0) { tr.elimWSum += w; tr.elimTickSum += t }
+                    }
                     break
                 }
             }
@@ -1409,7 +1797,9 @@ class RheaAgent(
                 // THE ACTUAL WIN CONDITION: sign of the garrison difference at maxTicks, with
                 // in-flight ships excluded because they are deleted when the clock stops. The
                 // elimination bonus above still applies and still dominates, as it should.
-                return value + sq(s.garrison(me) - s.garrison(opp))
+                val v = value + sq(s.garrison(me) - s.garrison(opp))
+                tr?.observeRollout(v, elimContrib)
+                return v
             }
             // Undiscounted terminal terms. Both default to 0.0, i.e. absent.
             if (termEvalOn) {
@@ -1418,6 +1808,7 @@ class RheaAgent(
             if (termTerrOn) {
                 value += termTerrW * (s.evaluateTerritory(me, gwEff, pwEff) - terrStart)
             }
+            tr?.observeRollout(value, elimContrib)
             return value
         }
     }
@@ -1445,6 +1836,37 @@ class ValueTrace(val label: String = "") {
     var evalPoints = 0L
     var elimWins = 0L
     var elimLosses = 0L
+
+    // ---- section 26: is the elimination term commensurable with the evaluation? ----
+    /** sum of the discount weight `w` in force when the elimination term fired */
+    var elimWSum = 0.0
+    /** sum of the rollout tick at which the elimination term fired */
+    var elimTickSum = 0.0
+    /**
+     * The distribution of a rollout's value with the elimination term REMOVED, which is the
+     * spread the elimination term has to be commensurable with. If `max |value ex elim|` is far
+     * below the elimination magnitude then the term is not weighted, it is **lexicographic**:
+     * any eliminating candidate outranks every non-eliminating one regardless of position.
+     */
+    var vExElimAbsSum = 0.0
+    var vExElimAbsMax = 0.0
+    var vExElimSum = 0.0
+    var vExElimCount = 0L
+    /** the same distribution restricted to the rollouts where the elimination term did NOT fire */
+    var vNoElimAbsSum = 0.0
+    var vNoElimAbsMax = 0.0
+    var vNoElimCount = 0L
+
+    fun observeRollout(value: Double, elimContrib: Double) {
+        val ex = value - elimContrib
+        val a = kotlin.math.abs(ex)
+        vExElimSum += ex; vExElimAbsSum += a; vExElimCount++
+        if (a > vExElimAbsMax) vExElimAbsMax = a
+        if (elimContrib == 0.0) {
+            vNoElimAbsSum += a; vNoElimCount++
+            if (a > vNoElimAbsMax) vNoElimAbsMax = a
+        }
+    }
 
     // discounted signed contributions, split into the part that helped and the part that hurt
     var myShipsUp = 0.0      // our garrison/in-flight growing (growth accrual, captures)
@@ -1487,6 +1909,11 @@ class ValueTrace(val label: String = "") {
     fun add(o: ValueTrace) {
         rollouts += o.rollouts; moves += o.moves; evalPoints += o.evalPoints
         elimWins += o.elimWins; elimLosses += o.elimLosses
+        elimWSum += o.elimWSum; elimTickSum += o.elimTickSum
+        vExElimSum += o.vExElimSum; vExElimAbsSum += o.vExElimAbsSum; vExElimCount += o.vExElimCount
+        if (o.vExElimAbsMax > vExElimAbsMax) vExElimAbsMax = o.vExElimAbsMax
+        vNoElimAbsSum += o.vNoElimAbsSum; vNoElimCount += o.vNoElimCount
+        if (o.vNoElimAbsMax > vNoElimAbsMax) vNoElimAbsMax = o.vNoElimAbsMax
         myShipsUp += o.myShipsUp; myShipsDown += o.myShipsDown
         oppShipsUp += o.oppShipsUp; oppShipsDown += o.oppShipsDown
         myTerrUp += o.myTerrUp; myTerrDown += o.myTerrDown
@@ -1505,6 +1932,21 @@ class ValueTrace(val label: String = "") {
         return buildString {
             appendLine("--- ValueTrace[$label]  moves=$moves rollouts=$rollouts evalPoints=$evalPoints")
             appendLine("    elimination bonus fired: wins=$elimWins losses=$elimLosses")
+            val nElim = elimWins + elimLosses
+            if (nElim > 0) {
+                appendLine("      fired in %.2f%% of rollouts;  mean discount weight w at firing = %.4f;  mean rollout tick = %.0f"
+                    .format(100.0 * nElim / (if (rollouts == 0L) 1L else rollouts),
+                        elimWSum / nElim, elimTickSum / nElim))
+            }
+            if (vExElimCount > 0L) {
+                appendLine("    COMMENSURABILITY -- rollout value with the elimination term REMOVED:")
+                appendLine("      n=%d  mean=%+.1f  mean |v|=%.1f  MAX |v|=%.1f".format(
+                    vExElimCount, vExElimSum / vExElimCount, vExElimAbsSum / vExElimCount, vExElimAbsMax))
+                if (vNoElimCount > 0L) {
+                    appendLine("      non-eliminating rollouts only: n=%d  mean |v|=%.1f  MAX |v|=%.1f".format(
+                        vNoElimCount, vNoElimAbsSum / vNoElimCount, vNoElimAbsMax))
+                }
+            }
             appendLine("    component            net value      share of |value| moved")
             appendLine("    our ships   up   %+14.1f  %6.2f%%".format(myShipsUp, pc(kotlin.math.abs(myShipsUp))))
             appendLine("    our ships   down %+14.1f  %6.2f%%".format(myShipsDown, pc(kotlin.math.abs(myShipsDown))))

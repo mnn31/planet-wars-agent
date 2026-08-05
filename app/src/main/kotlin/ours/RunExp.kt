@@ -87,6 +87,14 @@ data class RheaCfg(
     val termTerrW: Double = 0.0,
     val trueTerm: Int = 0,
     val pwDecay: Double = 0.0,
+    // ---- section 26: the elimination term ----
+    val elimOn: Boolean = true,
+    val elimBonus: Double = 100000.0,
+    val elimDisc: Boolean = false,
+    val elimSq: Boolean = false,
+    val elimSpeedW: Double = 0.0,
+    val projectDef: Boolean = false,
+    val reinforceGate: Boolean = false,
     // ---- session-adaptive wrapper (ours/SessionAdaptiveAgent.kt) ----
     val adapt: Boolean = false,
     val adaptFrom: Int = 4,
@@ -109,6 +117,9 @@ data class RheaCfg(
         sizeFloor = sizeFloor, fracSet = fracSet, inflightDedup = inflightDedup,
         oppShipWeight = oppShipW, evalSquash = squash, termEvalW = termW, termTerrW = termTerrW,
         trueTerminalTicks = trueTerm, planetWDecayTicks = pwDecay,
+        elimOn = elimOn, elimBonus = elimBonus, elimDiscount = elimDisc, elimSquashIn = elimSq,
+        elimSpeedW = elimSpeedW,
+        projectDefence = projectDef, reinforceGate = reinforceGate,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -169,6 +180,13 @@ fun parseCfg(spec: String): RheaCfg {
             "termTerrW" -> c.copy(termTerrW = v.toDouble())
             "trueTerm" -> c.copy(trueTerm = v.toInt())
             "pwDecay" -> c.copy(pwDecay = v.toDouble())
+            "elimOn" -> c.copy(elimOn = v.toBoolean())
+            "elimBonus" -> c.copy(elimBonus = v.toDouble())
+            "elimDisc" -> c.copy(elimDisc = v.toBoolean())
+            "elimSq" -> c.copy(elimSq = v.toBoolean())
+            "elimSpeedW" -> c.copy(elimSpeedW = v.toDouble())
+            "projectDef" -> c.copy(projectDef = v.toBoolean())
+            "reinforceGate" -> c.copy(reinforceGate = v.toBoolean())
             "adapt" -> c.copy(adapt = v.toBoolean())
             "adaptFrom" -> c.copy(adaptFrom = v.toInt())
             "adaptAtk" -> c.copy(adaptAtk = v.toDouble())
