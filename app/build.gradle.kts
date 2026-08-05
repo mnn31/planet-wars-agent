@@ -98,6 +98,18 @@ tasks.register<JavaExec>("runSparring") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
 
+tasks.register<JavaExec>("runTournament") {
+    // Full local sparring tournament (all-pairs round robin + tournament.md/.json/_report.html):
+    // see ours/harness/Tournament.kt + RunTournament.kt. Optional `-Pargs="<nPairsPerMatchup>"`
+    // to override the default 25 pairs (50 games) per pairing, e.g. for a quick smoke run.
+    mainClass.set("ours.harness.RunTournamentKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+    maxHeapSize = "4g"
+}
+
 tasks.register<JavaExec>("runQuickEval") {
     mainClass.set("ours.RunQuickEvalKt")
     classpath = sourceSets["main"].runtimeClasspath
@@ -159,4 +171,10 @@ tasks.register<JavaExec>("runSmokeTest") {
     // Support `--args="port timeoutMs maxTicks"` (all optional; env vars / defaults otherwise)
     val raw = project.findProperty("args")?.toString()
     args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+}
+tasks.register<JavaExec>("runReplayDump") {
+    mainClass.set("ours.ReplayDumpKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    args = (project.findProperty("args")?.toString() ?: "").split(" ").filter { it.isNotBlank() }
 }
