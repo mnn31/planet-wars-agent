@@ -1,0 +1,4 @@
+# RunExp mode=vsone conc=1 seed=991001 cores=11
+# screening vs TitansHeuristic, 4 pairs (8 games) each
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs TitansHeuristic             8-  0- 0  WR=100.0%  CI=[67.6%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=133/12  slow=1578/0  exc=0/0
+# wall clock: 144.5s

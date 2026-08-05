@@ -1,0 +1,12 @@
+# RunExp mode=gauntlet2 conc=3 seed=880170 cores=11
+# matched gauntlet: A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] and B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93], 10 pairs each, interleaved
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs TitansHeuristic            20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=161/1  slow=3682/0  exc=0/0
+B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs TitansHeuristic            20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=165/2  slow=3403/0  exc=0/0
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs GalacticArmada             20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=226/3  slow=4425/0  exc=0/0
+B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs GalacticArmada             20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=176/6  slow=4794/0  exc=0/0
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs PassivePuncher             20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=152/4  slow=3044/0  exc=0/0
+B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs PassivePuncher             20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=113/9  slow=2372/0  exc=0/0
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs GreedyHeuristic            20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=105/0  slow=2793/0  exc=0/0
+B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs GreedyHeuristic            20-  0- 0  WR=100.0%  CI=[83.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=99/0  slow=2185/0  exc=0/0
+# A mean = 100.0%   B mean = 100.0%
+# wall clock: 904.6s

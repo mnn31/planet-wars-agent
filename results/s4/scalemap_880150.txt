@@ -1,0 +1,6 @@
+# RunExp mode=sweep conc=3 seed=880150 cores=11
+# sweep vs base [fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93], 10 pairs (20 games) each
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=400] vs base                       14-  6- 0  WR= 70.0%  CI=[48.1%, 85.5%]  seat P1/P2=80%/60%  maxMs A/B=469/445  slow=8014/7858  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=2000] vs base                       14-  6- 0  WR= 70.0%  CI=[48.1%, 85.5%]  seat P1/P2=70%/70%  maxMs A/B=406/389  slow=8413/8640  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=4000] vs base                       17-  3- 0  WR= 85.0%  CI=[64.0%, 94.8%]  seat P1/P2=90%/80%  maxMs A/B=605/575  slow=8474/9095  exc=0/0  *SIG*
+# wall clock: 1795.0s

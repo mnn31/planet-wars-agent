@@ -80,6 +80,13 @@ data class RheaCfg(
     val sizeFloor: Boolean = false,
     val fracSet: String = "blind",
     val inflightDedup: Boolean = false,
+    // ---- section 24 evaluation terms ----
+    val oppShipW: Double = 1.0,
+    val squash: Double = 0.0,
+    val termW: Double = 0.0,
+    val termTerrW: Double = 0.0,
+    val trueTerm: Int = 0,
+    val pwDecay: Double = 0.0,
     // ---- session-adaptive wrapper (ours/SessionAdaptiveAgent.kt) ----
     val adapt: Boolean = false,
     val adaptFrom: Int = 4,
@@ -100,6 +107,8 @@ data class RheaCfg(
         firstMoveFraction = firstMoveFraction, pop = pop,
         attackMargin = atkMargin, reinforceMargin = defMargin, targetInflight = targetInflight,
         sizeFloor = sizeFloor, fracSet = fracSet, inflightDedup = inflightDedup,
+        oppShipWeight = oppShipW, evalSquash = squash, termEvalW = termW, termTerrW = termTerrW,
+        trueTerminalTicks = trueTerm, planetWDecayTicks = pwDecay,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -154,6 +163,12 @@ fun parseCfg(spec: String): RheaCfg {
             "sizeFloor" -> c.copy(sizeFloor = v.toBoolean())
             "fracSet" -> c.copy(fracSet = v)
             "dedup" -> c.copy(inflightDedup = v.toBoolean())
+            "oppShipW" -> c.copy(oppShipW = v.toDouble())
+            "squash" -> c.copy(squash = v.toDouble())
+            "termW" -> c.copy(termW = v.toDouble())
+            "termTerrW" -> c.copy(termTerrW = v.toDouble())
+            "trueTerm" -> c.copy(trueTerm = v.toInt())
+            "pwDecay" -> c.copy(pwDecay = v.toDouble())
             "adapt" -> c.copy(adapt = v.toBoolean())
             "adaptFrom" -> c.copy(adaptFrom = v.toInt())
             "adaptAtk" -> c.copy(adaptAtk = v.toDouble())
@@ -656,6 +671,95 @@ fun main(args: Array<String>) {
             val (lo, hi) = Wilson.interval(totW.toDouble(), totN)
             println("# SESSION TOTAL %d-%d of %d  WR=%.1f%%  CI=[%.1f%%, %.1f%%]".format(
                 totW, totN - totW, totN, 100.0 * totW / totN, 100 * lo, 100 * hi))
+        }
+
+        /*
+         * Decompose what the search's objective is actually made of.
+         * usage: evaltrace <pairs> <cfgA> <oppSpec> [all|plan]
+         *
+         * Plays mirrored pairs exactly as `h2h` does but with ours.ValueTrace attached to our
+         * agent, and prints how much of a rollout's value comes from CONQUEST (planets changing
+         * hands, i.e. the growthWeight/planetWeight terms, which can only move on a flip) versus
+         * MATERIAL (ships: growth accrual and every ship destroyed in combat). This is the
+         * measurement behind EXPERIMENTS.md section 24. `plan` traces only the one rollout per
+         * move that the search committed to; `all` traces every rollout the search scored.
+         */
+        "evaltrace" -> {
+            val pairs = args[1].toInt()
+            val sa = args[2]
+            val oppSpec = args.getOrElse(3) { "self" }
+            val what = args.getOrElse(4) { "plan" }
+            val cfgA = parseCfg(sa)
+            val traceAll = what == "all" || what == "both"
+            val tracePlan = what == "plan" || what == "both"
+            println("# evaltrace: A[$sa] vs $oppSpec, $pairs pairs, trace=$what")
+            val agg = ValueTrace("aggregate")
+            val lock = Object()
+            var wins = 0
+            var nGames = 0
+            val ticks = java.util.ArrayList<Int>()
+            val margins = java.util.ArrayList<Double>()
+            var ranOut = 0
+            var close = 0
+            var closeWins = 0
+            val pool = Executors.newFixedThreadPool(conc)
+            pool.invokeAll((0 until pairs).map { idx ->
+                Callable {
+                    val (params, map) = ForensicRunner.mapFor(seed, idx, null)
+                    for (swap in 0..1) {
+                        val aIsP1 = swap == 0
+                        val agA = cfgA.build(deriveSeed(seed, 104729 * (idx + 1) + swap))
+                        val tr = ValueTrace("p$idx-s$swap")
+                        if (tracePlan) agA.planTrace = tr
+                        if (traceAll) agA.searchTrace = tr
+                        val agB: PlanetWarsAgent =
+                            if (oppSpec == "self") cfgA.build(deriveSeed(seed, 7919 * (idx + 1) + swap))
+                            else namedOpponent(oppSpec).second()
+                        val model = games.planetwars.core.ForwardModel(map.deepCopy(), params)
+                        val p1 = if (aIsP1) agA else agB
+                        val p2 = if (aIsP1) agB else agA
+                        p1.prepareToPlayAs(Player.Player1, params)
+                        p2.prepareToPlayAs(Player.Player2, params)
+                        while (!model.isTerminal()) {
+                            val a1 = p1.getAction(model.state.deepCopy())
+                            val a2 = p2.getAction(model.state.deepCopy())
+                            model.step(mapOf(Player.Player1 to a1, Player.Player2 to a2))
+                        }
+                        val w = model.getLeader()
+                        val aWon = if (aIsP1) w == Player.Player1 else w == Player.Player2
+                        val myShips = model.getShips(if (aIsP1) Player.Player1 else Player.Player2)
+                        val opShips = model.getShips(if (aIsP1) Player.Player2 else Player.Player1)
+                        val endTick = model.state.gameTick
+                        val relMargin = if (myShips + opShips <= 0.0) 0.0
+                            else kotlin.math.abs(myShips - opShips) / (myShips + opShips)
+                        synchronized(lock) {
+                            agg.add(tr); nGames++; if (aWon) wins++
+                            ticks.add(endTick)
+                            margins.add(relMargin)
+                            if (endTick > params.maxTicks - 1) ranOut++
+                            if (relMargin < 0.05) { close++; if (aWon) closeWins++ }
+                        }
+                        agA.close()
+                    }
+                    0
+                }
+            }).map { it.get() }
+            pool.shutdown()
+            println("# games=$nGames  A wins=$wins (%.1f%%)".format(100.0 * wins / nGames))
+            ticks.sort()
+            fun q(f: Double) = if (ticks.isEmpty()) 0 else ticks[((ticks.size - 1) * f).toInt()]
+            println(("# game length: mean=%.0f  p10=%d p50=%d p90=%d max=%d   " +
+                    "reached the clock (no elimination) = %d/%d = %.1f%%").format(
+                ticks.average(), q(0.1), q(0.5), q(0.9), ticks.last(), ranOut, nGames,
+                100.0 * ranOut / nGames))
+            for (thr in intArrayOf(200, 300, 400, 600, 800, 1200)) {
+                val nAffected = ticks.count { it > 2000 - thr }
+                println("#   games that ever reach ticksRemaining <= %4d : %3d/%3d = %5.1f%%".format(
+                    thr, nAffected, nGames, 100.0 * nAffected / nGames))
+            }
+            println("# close games (final ship margin < 5%%): %d/%d, we won %d of them (%.1f%%)".format(
+                close, nGames, closeWins, if (close == 0) 0.0 else 100.0 * closeWins / close))
+            print(agg.report())
         }
 
         /*

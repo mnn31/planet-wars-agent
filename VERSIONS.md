@@ -11,6 +11,7 @@ Rowlet and Popplio lines reserved for future design lineages.
 | **Torracat** | 099c28e | Litten + reinforcement moves (genes may defend our own threatened planets) + **opponent model removed** from rollouts + JIT/travel-table warm-up in `prepareToPlayAs` + shortened first-move budget. `RheaAgent.torracat()`. | Gauntlet mean **94.2%** vs Litten's 83.3% (matched run); **GalacticArmada 35% → 80%**; qualifier 100%; **90.75% h2h vs Litten over 400 mirrored games, CI [87.5%, 93.3%]** |
 | **Incineroar** | 099c28e+ | Torracat + **two-phase time management** (35ms in the qualifier regime, 150ms once the league regime is detected, `ours/server/TwoPhaseRheaAgent.kt`) + **`horizon=42`** (the searched prefix of a rollout grows from 24 to 42 macro-actions, which pays off at the league budget) + serving-path trim (direct dispatch instead of reflection, monomorphic GameState decode, compact JSON). `RheaAgent.incineroar()`. | **61.0% h2h vs Torracat over 200 mirrored games with both at 150ms, CI [54.1%, 67.5%]**; no regression at 35ms (55.5% [48.6%, 62.2%]); qualifier 100%; gauntlet 94.2% vs 93.8% (matched run) |
 | **Incineroar-Z** | working tree | Incineroar + two changes. **(1) `sizeFloor`**: a fleet is never launched at a size that cannot take the planet it is aimed at — raised to `defence-at-arrival + 1` when the source can afford it, cancelled otherwise. Fixes a defect in the action encoding, not a hyper-parameter: four of the five `FRACS` entries sized a fleet as a fraction of the *source* and never looked at the target, so **49.5% of launches were under-strength at launch** and **48–51% of arriving fleets were repelled**. **(2) `discount = 0.93`** (was 0.97): the discount had only ever been searched *upward* (1.0 costs 21 points), never downward. `RheaAgent.incineroarZ()`. | **84.5% h2h vs Incineroar over 200 mirrored games, CI [78.8%, 88.9%]**, two virgin seeds each individually significant (86.7% / 81.2%); `sizeFloor` alone **70.0%** [63.3, 75.9] over its own 200 games and **87.5%** at double the rollout budget; qualifier 100%; **gauntlet 100.0% vs 96.3%** — the first configuration in this lineage to sweep all four matchups |
+| **Masked Royal** | working tree | Incineroar-Z + **`evalSquash = 1000`**: every evaluation inside a rollout is passed through `S x tanh(e/S)` before its delta is taken. The league scores the **sign** of the final ship difference and discards margin, but the evaluation was **linear** in margin at a mean absolute value of **1609** — so the search bought the 1600th point of a decided lead at the same rate as the 4th point of an undecided one. `RheaAgent.maskedRoyal()`. | **69.5% h2h vs Incineroar-Z over 200 mirrored games, CI [63.0%, 75.7%]**, two virgin seeds each individually significant (77.5% / 64.2%); **78.0%** at double the rollout budget; gauntlet **100.0%** (sweep held), qualifier 100%; vs Incineroar **96.7%** (Z is 90.0%), vs Torracat **90.0%** (Z is 83.3%) |
 
 Torracat gate: **PASSED.** Required a CI-significant head-to-head win over Litten across >=200
 mirrored games with no gauntlet or qualifier regression; delivered 400 games at 90.75%
@@ -54,16 +55,40 @@ surface it measured is closed. Cross-game opponent fingerprinting
 (`ours/SessionAdaptiveAgent.kt`) is built and its classifier verified, but its only actuator was
 made redundant by `sizeFloor`; it ships off.
 
+Masked Royal gate: **PASSED.** Required a CI-significant head-to-head win over Incineroar-Z
+across >=200 mirrored games on two virgin seeds *each individually significant*, evidence of
+transfer to a higher rollout budget, and no regression on the gauntlet, the qualifier, the
+differential tests or the earlier lineage. Delivered **139-61 = 69.5% [63.0%, 75.7%]** over 200
+games (77.5% and 64.2% on the two seeds), **78.0%** at `fixed=2400`, and a gauntlet that stays a
+clean 100.0% sweep. Details in EXPERIMENTS.md sections 24-25.
+
+The session was commissioned to fix the section 16.5 attrition defect and its main result is that
+**16.5 was wrong**. Decomposing 18,889 committed rollouts (`ours.ValueTrace`, `runExp evaltrace`)
+puts **conquest at 90.0%** of everything the objective moves and **attrition at 1.05%** — because
+`gwEff` is ~1798 early in a 2000-tick game, so a planet is worth 200-740 evaluation units and a
+ship is worth 1. The reasoning in 16.5 was right about the *sign* of the term and wrong by two
+orders of magnitude about its *size*. The attrition-asymmetry fix built from that hypothesis
+screened at 40-45% and is not shipped.
+
+The real defect was one level up, and the win comes by an unexpected route: bounding the
+evaluation does not bound the `+/-100000` elimination bonus, so capping what a margin can be worth
+raises the relative weight of actually ending the game. Committed plans now eliminate the
+opponent in **23.3%** of rollouts against **11.1%**, and self-eliminate in **2.7%** against
+**5.4%** — which is the right objective given that **no game in this notebook has ever been
+decided by the tick limit** (mean length 630 of `maxTicks` 2000, 0 of 30 reaching the clock).
+
 Planned evolutions:
-- The clearest open lead is the **evaluation**, not the search: `FastSim.evaluate` is a signed sum
-  of ships/growth/planets and a rollout's value is a sum of its deltas, so a *failed* attack still
-  scores a positive delta for the attrition it inflicts. The search is correctly optimising an
-  objective that cannot tell conquest from attrition, and more rollouts only make it better at
-  attrition (EXPERIMENTS.md 16.5).
-- `transitW = 1.0` screened at 66.7% and is the one **unconfirmed positive** left on the table
-  (EXPERIMENTS.md 21). Everything else re-screened after `sizeFloor` is at its optimum:
-  `horizon=42` (32 flat, 52 worse), `pmut=0.15` (0.08 is 37.5%), `discount=0.93` (0.90 does not
-  replicate), `planetW=10` (20 is 33.3%), `tgt=4` (6 is 25.0%).
+- **Deploy it.** `ours/server/ServerMain.kt` still serves `incineroarZ`; switching it to
+  `maskedRoyal` is a one-line change that was outside this session's file boundary.
+- The objective's largest single component is now the **elimination bonus**: an unbounded
+  `+/-100000` against a squashed evaluation bounded by roughly `+/-2000`, firing in a quarter of
+  all committed rollouts. It has never been swept and it is now by construction the biggest number
+  in the value function.
+- Everything else re-screened is at its optimum: `horizon=42` (32 flat, 52 worse), `pmut=0.15`
+  (0.08 is 37.5%), `discount=0.93` (0.90 does not replicate), `planetW=10` (20 is 33.3%), `tgt=4`
+  (6 is 25.0%), `transitW=0.85` (**1.0 is 50.0% over 120 games — the notebook now has no
+  unconfirmed positives left**), `growthFactor=1.0` (0.5 is exactly 10-10), `evalSquash=1000`
+  (400/2000/4000 all also win, so the scale is a plateau rather than an optimum).
 - Give `SessionAdaptiveAgent` an actuator worth pulling — most plausibly turning `oppModel` back
   *on* only for opponents the fingerprint says are genuinely reactive, which section 4 could never
   do because it had to pick one policy for the entire field.

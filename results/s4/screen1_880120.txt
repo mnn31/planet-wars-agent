@@ -1,0 +1,12 @@
+# RunExp mode=sweep conc=6 seed=880120 cores=11
+# sweep vs base [fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93], 10 pairs (20 games) each
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,oppShipW=0.85] vs base                        8- 12- 0  WR= 40.0%  CI=[21.9%, 61.3%]  seat P1/P2=50%/30%  maxMs A/B=411/376  slow=8532/8354  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,oppShipW=0.6] vs base                        9- 11- 0  WR= 45.0%  CI=[25.8%, 65.8%]  seat P1/P2=30%/60%  maxMs A/B=261/249  slow=7862/7690  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs base                       17-  3- 0  WR= 85.0%  CI=[64.0%, 94.8%]  seat P1/P2=80%/90%  maxMs A/B=230/191  slow=6580/6907  exc=0/0  *SIG*
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,termW=1.0] vs base                        8- 12- 0  WR= 40.0%  CI=[21.9%, 61.3%]  seat P1/P2=40%/40%  maxMs A/B=272/251  slow=6586/6632  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,termTerrW=1.0] vs base                        5- 15- 0  WR= 25.0%  CI=[11.2%, 46.9%]  seat P1/P2=20%/30%  maxMs A/B=230/234  slow=7186/6666  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,trueTerm=1200] vs base                       12-  8- 0  WR= 60.0%  CI=[38.7%, 78.1%]  seat P1/P2=60%/60%  maxMs A/B=478/215  slow=8355/8687  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,pwDecay=300] vs base                       12-  8- 0  WR= 60.0%  CI=[38.7%, 78.1%]  seat P1/P2=90%/30%  maxMs A/B=563/696  slow=7947/8100  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,growth=0.5] vs base                       10- 10- 0  WR= 50.0%  CI=[29.9%, 70.1%]  seat P1/P2=30%/70%  maxMs A/B=435/433  slow=8436/8646  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,growthCap=700] vs base                       13-  7- 0  WR= 65.0%  CI=[43.3%, 81.9%]  seat P1/P2=80%/50%  maxMs A/B=475/541  slow=6176/6443  exc=0/0
+# wall clock: 2807.4s

@@ -1,0 +1,14 @@
+# RunExp mode=qual conc=3 seed=880182 cores=11
+    ... 25/25 pairs
+    ... 25/25 pairs
+Rhea[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs CarefulRandom              50-  0- 0  WR=100.0%  CI=[92.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=125/1  slow=2479/0  exc=0/0
+Rhea[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs GreedyHeuristic            50-  0- 0  WR=100.0%  CI=[92.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=84/1  slow=546/0  exc=0/0
+# QUALIFIER average = 100.0% (gate 60%)
+# wall clock: 513.1s
+# RunExp mode=qual conc=3 seed=880182 cores=11
+    ... 25/25 pairs
+    ... 25/25 pairs
+Rhea[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs CarefulRandom              50-  0- 0  WR=100.0%  CI=[92.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=982/1  slow=5304/0  exc=0/0
+Rhea[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs GreedyHeuristic            50-  0- 0  WR=100.0%  CI=[92.9%, 100.0%]  seat P1/P2=100%/100%  maxMs A/B=120/0  slow=277/0  exc=0/0
+# QUALIFIER average = 100.0% (gate 60%)
+# wall clock: 831.2s

@@ -1,0 +1,4 @@
+# RunExp mode=h2h conc=1 seed=990001 cores=11
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6]   11-  1- 0  WR= 91.7%  CI=[64.6%, 98.5%]  seat P1/P2=100%/83%  maxMs A/B=556/574  slow=3580/3749  exc=0/0
+# significant = true
+# wall clock: 670.0s

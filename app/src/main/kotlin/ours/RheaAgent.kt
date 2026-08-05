@@ -212,6 +212,77 @@ class RheaAgent(
      * (16.7). This isolates the half of the change with the evidence behind it.
      */
     val inflightDedup: Boolean = false,
+    // ---- section 24: what the rollout's value function is actually made of ----
+    /**
+     * Weight on the OPPONENT's ships in the evaluation. Ours are always weighted 1.
+     *
+     * The defect this addresses is the one section 16.5 named and never fixed. `evaluate` is a
+     * signed sum of ships + growth + planets, so an exchange of X of our ships for X of theirs
+     * that does not flip a planet is worth **exactly zero**, and a rollout's value is a
+     * discounted sum of those deltas. The search therefore cannot tell a capture from an
+     * exchange, and every extra rollout makes it better at finding exchanges.
+     *
+     * `oppShipWeight < 1` makes a pure exchange strictly negative - it only pays if it buys
+     * territory - which is the minimal change that gives the objective the distinction it lacks.
+     * `1.0` (default) is bit-identical to every earlier configuration.
+     */
+    val oppShipWeight: Double = 1.0,
+    /**
+     * If > 0, every evaluation `e` inside a rollout is replaced by `S x tanh(e / S)`.
+     *
+     * The league win condition is the SIGN of the final ship difference; margin is discarded
+     * (draws are thrown away). A linear evaluation therefore spends search effort buying the
+     * 400th point of a lead that is already decisive, at the same marginal rate as the 4th point
+     * of a lead that is not. A saturating evaluation is the probability-shaped objective the
+     * scoring rule actually implies: near parity it is linear, far from it, flat.
+     *
+     * `0.0` (default) means no squashing and is bit-identical to every earlier configuration.
+     */
+    val evalSquash: Double = 0.0,
+    /**
+     * Extra, UNDISCOUNTED weight on `e(end of rollout) - e(start of rollout)`.
+     *
+     * The discounted-delta sum is algebraically a weighted average over the whole trajectory:
+     * at `discount = 0.93` over ~21 evaluation points only ~25% of the weight sits on the final
+     * state. That values a transient advantage in the middle of a rollout as much as one that
+     * survives to the horizon. This term buys the horizon state back.
+     */
+    val termEvalW: Double = 0.0,
+    /**
+     * Extra, UNDISCOUNTED weight on the change in **ownership structure** over the rollout, i.e.
+     * `growthWeight x growth + planetWeight` summed signed over owned planets, ships excluded.
+     *
+     * This is the "terminal-ownership" objective: what growth capacity does the position command
+     * when the rollout ends, ignoring the material that happens to be standing on it. Unlike
+     * [termEvalW] it is completely blind to attrition by construction.
+     */
+    val termTerrW: Double = 0.0,
+    /**
+     * Phase-aware TRUE-TERMINAL rollouts. When > 0 and the game has at most this many ticks
+     * left, a rollout abandons the proxy entirely: it plays `horizon` genes and then the
+     * heuristic tail **all the way to `maxTicks`**, and its value is the actual win condition -
+     * the garrison difference at the final tick, undiscounted, with in-flight ships excluded
+     * (which is what [FastSim.garrison] already does) and planets worth nothing beyond the ships
+     * standing on them.
+     *
+     * The proxy is at its worst exactly here. `growthWeight` correctly decays to zero as the
+     * clock runs out, but `planetWeight` does not, the discount keeps pricing a future that no
+     * longer exists, and `transitWeight` credits ships that will be deleted. In the endgame we
+     * can afford to simply simulate the truth instead, and the games that get this far are the
+     * close ones that are actually in doubt.
+     *
+     * `0` (default) means never, i.e. every earlier configuration is unchanged.
+     */
+    val trueTerminalTicks: Int = 0,
+    /**
+     * If > 0, [planetWeight] is faded out linearly over the last this-many ticks of the game.
+     *
+     * `growthWeight` already decays to zero (it is literally `growthFactor x ticks left`), but
+     * the flat per-planet bonus does not: at the final tick the evaluation still pays 10 for a
+     * planet whose only contribution to the result is the ships standing on it. That is a small,
+     * specific endgame mispricing rather than a tuning choice.
+     */
+    val planetWDecayTicks: Double = 0.0,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -318,6 +389,68 @@ class RheaAgent(
             epochs = epochs,
         )
 
+        /**
+         * The evaluation-fixed competition configuration ("Masked Royal").
+         *
+         * Incineroar-Z plus exactly one change: [evalSquash] `= 1000`, i.e. every evaluation
+         * inside a rollout is passed through `S x tanh(e / S)` before its delta is taken.
+         *
+         * **What the defect actually was.** Section 16.5 left the evaluation as the clearest open
+         * lead with the diagnosis "a failed attack still scores a positive delta for the attrition
+         * it inflicts, so the search cannot distinguish conquest from attrition". Section 24.2
+         * measured that claim and it is **false**: decomposing the value of 18,889 committed
+         * rollouts shows conquest is **90.0%** of everything the objective moves and attrition
+         * proper — enemy ships destroyed — is **1.05%**. The arithmetic was always available:
+         * `gwEff` is ~1798 early in a 2000-tick game, so a planet is worth 200-740 evaluation
+         * units and a ship is worth 1.
+         *
+         * The real defect is one level up. The league scores the **sign** of the final ship
+         * difference and discards margin, but the evaluation is **linear** in margin and sits at
+         * a mean absolute value of 1609 (24.2). The search was buying the 1600th point of a
+         * decided lead at the same marginal rate as the 4th point of an undecided one. Squashing
+         * makes the objective concave in margin, which is the probability-shaped objective the
+         * scoring rule implies, and it re-prices every delta by whether it moves the *sign*.
+         *
+         * The measured behavioural consequence (24.8) is not subtle: the committed plan reaches
+         * elimination of the opponent in **23.3%** of rollouts against Incineroar-Z's **11.1%**,
+         * and gets itself eliminated in **2.7%** against **5.4%**. Since no game in this notebook
+         * has ever been decided by the tick limit (24.2b: 0 of 30, mean length 630 of `maxTicks`
+         * 2000), elimination *is* the win condition, and capping the reward for margin is what
+         * lets the `+/-100000` elimination term dominate the objective.
+         *
+         * Gates, all on master seeds no screen used (section 24.7):
+         *  - h2h vs Incineroar-Z: **69.5%** over 200 mirrored games, CI [63.0%, 75.7%], on two
+         *    seeds each individually significant (77.5% / 64.2%).
+         *  - transfer: **78.0%** [64.8%, 87.2%] at double the rollout budget — it grows with
+         *    search, as `sizeFloor` did.
+         *  - gauntlet 100.0% (sweep held), qualifier 100.0%, `FastSimDiffTest` green.
+         *  - vs Incineroar **96.7%** (Z is 90.0% on the same seed); vs Torracat **90.0%**
+         *    (Z is 83.3%).
+         *
+         * Cost: `tanh` is ~21 calls per rollout and measures at **-3% rollouts/move**, which the
+         * transfer result says is bought back many times over.
+         *
+         * Deliberately NOT included, all screened in 24.3 and all null or worse: `oppShipW`
+         * (the attrition asymmetry this session was commissioned to build - 40.0% / 45.0%),
+         * `termW` and `termTerrW` (terminal-state emphasis - 40.0% and a significantly worse
+         * 25.0%), `trueTerm` (true-terminal endgame rollouts - the game never reaches the clock),
+         * `pwDecay`, `growth=0.5` and `growthCap=700`.
+         */
+        fun maskedRoyal(timeBudgetMillis: Long, threads: Int = 1, epochs: Int = 1): RheaAgent = RheaAgent(
+            timeBudgetMillis = timeBudgetMillis,
+            horizon = 42,
+            reinforce = true,
+            oppModel = "none",
+            useOpponentModel = false,
+            warmup = true,
+            firstMoveFraction = 0.6,
+            sizeFloor = true,
+            discount = 0.93,
+            evalSquash = 1000.0,
+            threads = threads,
+            epochs = epochs,
+        )
+
         /** last entry is the special "send just enough to take it" option */
         val FRACS = doubleArrayOf(0.25, 0.5, 0.75, 1.0, -1.0)
         const val GENE_SIZE = 3
@@ -401,8 +534,35 @@ class RheaAgent(
     fun currentAttackMargin(): Double = atkMarginEff
     fun currentReinforceMargin(): Double = defMarginEff
 
+    /**
+     * Forensic instrumentation, `null` (off) by default and never set in a match.
+     *
+     *  - [planTrace] decomposes ONE rollout per move: the plan the search actually committed to.
+     *  - [searchTrace] decomposes EVERY rollout, i.e. the objective surface the search climbs.
+     *
+     * Both are single-threaded only (they carry per-rollout scratch), which is fine because
+     * every experiment in EXPERIMENTS.md runs `threads = 1`.
+     */
+    var planTrace: ValueTrace? = null
+    var searchTrace: ValueTrace? = null
+
     /** growth weight in force for the current move: growthFactor x ticks left after the horizon */
     private var gwEff = 0.0
+
+    /** planetWeight in force for the current move (faded in the endgame by [planetWDecayTicks]) */
+    private var pwEff = planetWeight
+
+    /** ticks a rollout must play to reach maxTicks, or 0 when the proxy evaluation is in use */
+    private var terminalPlayout = 0
+
+    // ---- section 24 evaluation terms, all no-ops at their defaults ----
+    private val squashOn = evalSquash > 0.0
+    private val termEvalOn = termEvalW != 0.0
+    private val termTerrOn = termTerrW != 0.0
+
+    /** `S x tanh(e / S)`, or the identity when [evalSquash] is off. */
+    private fun sq(e: Double): Double =
+        if (!squashOn) e else evalSquash * kotlin.math.tanh(e / evalSquash)
     private var deadlineNanos = 0L
     private var movesThisGame = 0
 
@@ -455,6 +615,14 @@ class RheaAgent(
         // measured from the end of the rollout; this decays to zero in the endgame
         val ticksLeftAfterHorizon = params.maxTicks - (gameState.gameTick + horizon * macroTicks + tailTicks)
         gwEff = (growthFactor * ticksLeftAfterHorizon).coerceIn(0.0, growthWeightCap)
+        pwEff = if (planetWDecayTicks > 0.0)
+            planetWeight * (ticksLeftAfterHorizon / planetWDecayTicks).coerceIn(0.0, 1.0)
+        else planetWeight
+
+        // phase-aware true-terminal rollouts: in the endgame, simulate the win condition itself
+        val ticksRemaining = params.maxTicks - gameState.gameTick
+        terminalPlayout =
+            if (trueTerminalTicks > 0 && ticksRemaining in 1..trueTerminalTicks) ticksRemaining else 0
 
         // horizon 0 = "no search at all", i.e. the bare heuristic tail policy. Kept as a
         // control condition: if the evolution cannot beat this, the search is not earning
@@ -503,6 +671,14 @@ class RheaAgent(
 
         lastRollouts = workers.sumOf { it.rollouts }
         lastNanos = System.nanoTime() - t0
+
+        // forensics only: re-run the committed plan once with the value decomposition on.
+        // rollout() restores from `root` on entry and getAction restores again below, so this
+        // cannot leak state into the action that is returned.
+        planTrace?.let { tr ->
+            tr.moves++
+            best.rollout(best.sim!!, best.root!!, best.genome, oppCodes[0], tr)
+        }
 
         val s = best.sim!!
         s.restore(best.root!!)
@@ -1157,7 +1333,7 @@ class RheaAgent(
 
         /** Score of a genome, aggregated over every configured opponent model. */
         fun evalGenome(s: FastSim, rt: FastSim.Snapshot, g: IntArray): Double {
-            if (oppCodes.size == 1) return rollout(s, rt, g, oppCodes[0])
+            if (oppCodes.size == 1) return rollout(s, rt, g, oppCodes[0], searchTrace)
             var acc = if (oppAggMin) Double.MAX_VALUE else 0.0
             for (c in oppCodes) {
                 val v = rollout(s, rt, g, c)
@@ -1172,13 +1348,20 @@ class RheaAgent(
          * buys deep lookahead cheaply - only the opening decisions are searched, the
          * continuation is played out by a fixed policy, MCTS-playout style.
          */
-        fun rollout(s: FastSim, rt: FastSim.Snapshot, g: IntArray, oppCode: Int): Double {
+        fun rollout(s: FastSim, rt: FastSim.Snapshot, g: IntArray, oppCode: Int, tr: ValueTrace? = null): Double {
             s.restore(rt)
             var value = 0.0
             var w = 1.0
-            var prev = s.evaluate(me, gwEff, planetWeight, transitWeight)
+            // `tp > 0` is the true-terminal regime: no proxy evaluation at all, the rollout runs
+            // to maxTicks and is scored on the actual win condition (see [trueTerminalTicks]).
+            val tp = terminalPlayout
+            val proxy = tp == 0
+            var prev = if (proxy) sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)) else 0.0
+            val eStart = prev
+            val terrStart = if (proxy && termTerrOn) s.evaluateTerritory(me, gwEff, pwEff) else 0.0
+            if (tr != null) { s.evaluateParts(me, gwEff, pwEff, transitWeight, tr.prevParts); tr.rollouts++ }
             val geneTicks = horizon * macroTicks
-            val total = geneTicks + tailTicks
+            val total = if (proxy) geneTicks + tailTicks else maxOf(geneTicks, tp)
             var t = 0
             var gene = 0
             while (t < total) {
@@ -1203,10 +1386,11 @@ class RheaAgent(
                 }
                 s.stepAs(me, mySrc, myDst, myNum, os, od, on)
                 t++
-                if (t % evalPeriod == 0 || t == total) {
-                    val e = s.evaluate(me, gwEff, planetWeight, transitWeight)
+                if (proxy && (t % evalPeriod == 0 || t == total)) {
+                    val e = sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight))
                     value += w * (e - prev)
                     prev = e
+                    if (tr != null) tr.observe(s, me, gwEff, pwEff, transitWeight, w)
                     w *= discount
                 }
                 if (s.isTerminal()) {
@@ -1217,10 +1401,133 @@ class RheaAgent(
                     }
                     if (!hasOpp && hasMe) value += 100000.0
                     else if (!hasMe) value -= 100000.0
+                    if (tr != null) { if (!hasOpp && hasMe) tr.elimWins++ else if (!hasMe) tr.elimLosses++ }
                     break
                 }
             }
+            if (!proxy) {
+                // THE ACTUAL WIN CONDITION: sign of the garrison difference at maxTicks, with
+                // in-flight ships excluded because they are deleted when the clock stops. The
+                // elimination bonus above still applies and still dominates, as it should.
+                return value + sq(s.garrison(me) - s.garrison(opp))
+            }
+            // Undiscounted terminal terms. Both default to 0.0, i.e. absent.
+            if (termEvalOn) {
+                value += termEvalW * (sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)) - eStart)
+            }
+            if (termTerrOn) {
+                value += termTerrW * (s.evaluateTerritory(me, gwEff, pwEff) - terrStart)
+            }
             return value
+        }
+    }
+}
+
+/**
+ * Forensic decomposition of what a rollout's value is actually made of.
+ *
+ * A rollout's value is `sum over evaluation points k of discount^(k-1) x (e_k - e_(k-1))`, and
+ * `e` is `ourShips - theirShips + ourTerritory - theirTerritory` where "territory" is
+ * `growthWeight x growth + planetWeight` summed over owned planets. The territory pair can only
+ * move when a planet changes hands, so splitting the delta four ways splits the rollout value
+ * into exactly the part that is **conquest** (territory) and the part that is **material**
+ * (ships: growth accrual on both sides, plus every ship destroyed in combat).
+ *
+ * This is the instrument behind EXPERIMENTS.md section 24. It is `null` in every match.
+ */
+class ValueTrace(val label: String = "") {
+    /** per-rollout scratch: the four components at the previous evaluation point */
+    val prevParts = DoubleArray(4)
+    private val cur = DoubleArray(4)
+
+    var rollouts = 0L
+    var moves = 0L
+    var evalPoints = 0L
+    var elimWins = 0L
+    var elimLosses = 0L
+
+    // discounted signed contributions, split into the part that helped and the part that hurt
+    var myShipsUp = 0.0      // our garrison/in-flight growing (growth accrual, captures)
+    var myShipsDown = 0.0    // our ships dying or being spent
+    var oppShipsUp = 0.0     // THEIR ships dying  (a positive contribution to our value)
+    var oppShipsDown = 0.0   // their growth accrual
+    var myTerrUp = 0.0       // planets flipping to us
+    var myTerrDown = 0.0     // planets flipping away from us
+    var oppTerrUp = 0.0      // planets leaving their hands (to us OR to neutral - cannot happen)
+    var oppTerrDown = 0.0    // planets flipping to them
+
+    var totalValue = 0.0
+    /** |contribution| summed, the denominator for "what fraction of the pressure is X" */
+    var absTotal = 0.0
+
+    /** the LEVEL of the evaluation at each point, which is what a squashing scale has to match */
+    var eSum = 0.0
+    var eAbsSum = 0.0
+    var eAbsMax = 0.0
+
+    fun observe(s: FastSim, me: Int, gw: Double, pw: Double, tw: Double, w: Double) {
+        s.evaluateParts(me, gw, pw, tw, cur)
+        evalPoints++
+        val e = cur[0] - cur[1] + cur[2] - cur[3]
+        eSum += e; eAbsSum += kotlin.math.abs(e)
+        if (kotlin.math.abs(e) > eAbsMax) eAbsMax = kotlin.math.abs(e)
+        val a = w * (cur[0] - prevParts[0])
+        val b = w * -(cur[1] - prevParts[1])
+        val c = w * (cur[2] - prevParts[2])
+        val d = w * -(cur[3] - prevParts[3])
+        if (a >= 0) myShipsUp += a else myShipsDown += a
+        if (b >= 0) oppShipsUp += b else oppShipsDown += b
+        if (c >= 0) myTerrUp += c else myTerrDown += c
+        if (d >= 0) oppTerrUp += d else oppTerrDown += d
+        totalValue += a + b + c + d
+        absTotal += kotlin.math.abs(a) + kotlin.math.abs(b) + kotlin.math.abs(c) + kotlin.math.abs(d)
+        System.arraycopy(cur, 0, prevParts, 0, 4)
+    }
+
+    fun add(o: ValueTrace) {
+        rollouts += o.rollouts; moves += o.moves; evalPoints += o.evalPoints
+        elimWins += o.elimWins; elimLosses += o.elimLosses
+        myShipsUp += o.myShipsUp; myShipsDown += o.myShipsDown
+        oppShipsUp += o.oppShipsUp; oppShipsDown += o.oppShipsDown
+        myTerrUp += o.myTerrUp; myTerrDown += o.myTerrDown
+        oppTerrUp += o.oppTerrUp; oppTerrDown += o.oppTerrDown
+        totalValue += o.totalValue; absTotal += o.absTotal
+        eSum += o.eSum; eAbsSum += o.eAbsSum
+        if (o.eAbsMax > eAbsMax) eAbsMax = o.eAbsMax
+    }
+
+    val shipNet: Double get() = myShipsUp + myShipsDown + oppShipsUp + oppShipsDown
+    val terrNet: Double get() = myTerrUp + myTerrDown + oppTerrUp + oppTerrDown
+
+    fun report(): String {
+        val d = if (absTotal == 0.0) 1.0 else absTotal
+        fun pc(x: Double) = 100.0 * x / d
+        return buildString {
+            appendLine("--- ValueTrace[$label]  moves=$moves rollouts=$rollouts evalPoints=$evalPoints")
+            appendLine("    elimination bonus fired: wins=$elimWins losses=$elimLosses")
+            appendLine("    component            net value      share of |value| moved")
+            appendLine("    our ships   up   %+14.1f  %6.2f%%".format(myShipsUp, pc(kotlin.math.abs(myShipsUp))))
+            appendLine("    our ships   down %+14.1f  %6.2f%%".format(myShipsDown, pc(kotlin.math.abs(myShipsDown))))
+            appendLine("    THEIR ships killed %+12.1f  %6.2f%%".format(oppShipsUp, pc(kotlin.math.abs(oppShipsUp))))
+            appendLine("    their ships grown  %+12.1f  %6.2f%%".format(oppShipsDown, pc(kotlin.math.abs(oppShipsDown))))
+            appendLine("    planets  gained    %+12.1f  %6.2f%%".format(myTerrUp, pc(kotlin.math.abs(myTerrUp))))
+            appendLine("    planets  lost      %+12.1f  %6.2f%%".format(myTerrDown, pc(kotlin.math.abs(myTerrDown))))
+            appendLine("    their planets taken%+12.1f  %6.2f%%".format(oppTerrUp, pc(kotlin.math.abs(oppTerrUp))))
+            appendLine("    their planets won  %+12.1f  %6.2f%%".format(oppTerrDown, pc(kotlin.math.abs(oppTerrDown))))
+            appendLine("    MATERIAL net  = %+14.1f   (%.2f%% of |value| moved)".format(
+                shipNet, pc(kotlin.math.abs(myShipsUp) + kotlin.math.abs(myShipsDown) +
+                        kotlin.math.abs(oppShipsUp) + kotlin.math.abs(oppShipsDown))))
+            appendLine("    CONQUEST net  = %+14.1f   (%.2f%% of |value| moved)".format(
+                terrNet, pc(kotlin.math.abs(myTerrUp) + kotlin.math.abs(myTerrDown) +
+                        kotlin.math.abs(oppTerrUp) + kotlin.math.abs(oppTerrDown))))
+            appendLine("    TOTAL value   = %+14.1f   (%.3f per rollout)".format(
+                totalValue, if (rollouts == 0L) 0.0 else totalValue / rollouts))
+            val fracConq = if (totalValue == 0.0) 0.0 else 100.0 * terrNet / totalValue
+            appendLine("    conquest share of NET value = %.1f%%   material share = %.1f%%".format(
+                fracConq, 100.0 - fracConq))
+            val ep = if (evalPoints == 0L) 1.0 else evalPoints.toDouble()
+            appendLine("    eval LEVEL: mean e = %+.1f   mean |e| = %.1f   max |e| = %.1f".format(
+                eSum / ep, eAbsSum / ep, eAbsMax))
         }
     }
 }

@@ -333,21 +333,97 @@ class FastSim(gs: GameState, val params: GameParams) {
      * cannot land before maxTicks, since only planet garrisons count at the end of
      * the game and anything still in transit is simply lost.
      */
-    fun evaluate(p: Int, growthWeight: Double, planetWeight: Double = 0.0, transitWeight: Double = 1.0): Double {
+    fun evaluate(p: Int, growthWeight: Double, planetWeight: Double = 0.0, transitWeight: Double = 1.0): Double =
+        evaluate(p, growthWeight, planetWeight, transitWeight, 1.0)
+
+    /**
+     * [evaluate] with the opponent's ships weighted by [oppShipWeight] instead of by 1.
+     *
+     * With `oppShipWeight = 1.0` this is bit-identical to the four-argument overload (`1.0 * x`
+     * is exact in IEEE-754 and the summation order is unchanged), which is what keeps every
+     * configuration in EXPERIMENTS.md reproducible.
+     *
+     * Why the knob exists: with symmetric weights a 1-for-1 ship trade that does NOT flip a
+     * planet is worth exactly zero, so the search is indifferent between an attack that captures
+     * and an attack that merely kills. `oppShipWeight < 1` makes our own ships strictly more
+     * valuable than theirs, so an exchange only pays when it buys territory. See section 24.
+     */
+    fun evaluate(
+        p: Int, growthWeight: Double, planetWeight: Double, transitWeight: Double, oppShipWeight: Double
+    ): Double {
         val opp = 3 - p
         val lastUsefulTick = params.maxTicks
+        val oppTransit = oppShipWeight * transitWeight
         var s = 0.0
         for (i in 0 until n) {
             val o = owner[i]
             if (o == p) s += ships[i] + growthWeight * growth[i] + planetWeight
-            else if (o == opp) s -= ships[i] + growthWeight * growth[i] + planetWeight
+            else if (o == opp) s -= oppShipWeight * ships[i] + growthWeight * growth[i] + planetWeight
             val d = tDest[i]
             if (d >= 0 && tick + tRemain[i] <= lastUsefulTick) {
                 if (tOwner[i] == p) s += transitWeight * tShips[i]
-                else if (tOwner[i] == opp) s -= transitWeight * tShips[i]
+                else if (tOwner[i] == opp) s -= oppTransit * tShips[i]
             }
         }
         return s
+    }
+
+    /**
+     * The **ownership-structure** part of [evaluate] alone: signed
+     * `growthWeight x growth + planetWeight` summed over owned planets, with ships excluded.
+     *
+     * This is the quantity that only moves when a planet changes hands, i.e. the growth capacity
+     * a position commands rather than the material standing on it. Used by the terminal-ownership
+     * term of a rollout (`termTerrW`, section 24).
+     */
+    fun evaluateTerritory(p: Int, growthWeight: Double, planetWeight: Double): Double {
+        val opp = 3 - p
+        var s = 0.0
+        for (i in 0 until n) {
+            val o = owner[i]
+            if (o == p) s += growthWeight * growth[i] + planetWeight
+            else if (o == opp) s -= growthWeight * growth[i] + planetWeight
+        }
+        return s
+    }
+
+    /**
+     * [evaluate] split into its four additive components, for forensics only.
+     *
+     *   out[0] = our ships   (garrison + credited in-flight)
+     *   out[1] = their ships (garrison + credited in-flight)
+     *   out[2] = our territory   (growthWeight x growth + planetWeight, summed over owned planets)
+     *   out[3] = their territory
+     *
+     * By construction `evaluate(...) == out[0] - out[1] + out[2] - out[3]`. The point of the
+     * split is that **out[2] and out[3] can only change when a planet changes owner**, whereas
+     * out[0]/out[1] move on every tick from growth and on every arrival from combat. So the
+     * territory pair is exactly the "conquest" part of a rollout's value and the ship pair is
+     * exactly the "material/attrition" part. Nothing in the hot search path calls this.
+     */
+    fun evaluateParts(
+        p: Int, growthWeight: Double, planetWeight: Double, transitWeight: Double, out: DoubleArray
+    ) {
+        val opp = 3 - p
+        val lastUsefulTick = params.maxTicks
+        var myShips = 0.0
+        var oppShips = 0.0
+        var myTerr = 0.0
+        var oppTerr = 0.0
+        for (i in 0 until n) {
+            val o = owner[i]
+            if (o == p) {
+                myShips += ships[i]; myTerr += growthWeight * growth[i] + planetWeight
+            } else if (o == opp) {
+                oppShips += ships[i]; oppTerr += growthWeight * growth[i] + planetWeight
+            }
+            val d = tDest[i]
+            if (d >= 0 && tick + tRemain[i] <= lastUsefulTick) {
+                if (tOwner[i] == p) myShips += transitWeight * tShips[i]
+                else if (tOwner[i] == opp) oppShips += transitWeight * tShips[i]
+            }
+        }
+        out[0] = myShips; out[1] = oppShips; out[2] = myTerr; out[3] = oppTerr
     }
 
     /** True if a transporter launched now from [src] to [dst] would still land before the game ends. */

@@ -1,0 +1,28 @@
+# RunExp mode=evaltrace conc=3 seed=880110 cores=11
+# evaltrace: A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs self, 15 pairs, trace=plan
+# games=30  A wins=18 (60.0%)
+# game length: mean=724  p10=341 p50=630 p90=1133 max=1481   reached the clock (no elimination) = 0/30 = 0.0%
+#   games that ever reach ticksRemaining <=  200 :   0/ 30 =   0.0%
+#   games that ever reach ticksRemaining <=  300 :   0/ 30 =   0.0%
+#   games that ever reach ticksRemaining <=  400 :   0/ 30 =   0.0%
+#   games that ever reach ticksRemaining <=  600 :   2/ 30 =   6.7%
+#   games that ever reach ticksRemaining <=  800 :   3/ 30 =  10.0%
+#   games that ever reach ticksRemaining <= 1200 :  12/ 30 =  40.0%
+# close games (final ship margin < 5%): 0/30, we won 0 of them (0.0%)
+--- ValueTrace[aggregate]  moves=21734 rollouts=21734 evalPoints=393634
+    elimination bonus fired: wins=5056 losses=583
+    component            net value      share of |value| moved
+    our ships   up       +1750068.1    4.83%
+    our ships   down      -359375.8    0.99%
+    THEIR ships killed    +522706.6    1.44%
+    their ships grown    -1197051.7    3.30%
+    planets  gained     +13351348.2   36.85%
+    planets  lost        -3136100.7    8.66%
+    their planets taken +12334303.3   34.04%
+    their planets won    -3579789.3    9.88%
+    MATERIAL net  =      +716347.1   (10.57% of |value| moved)
+    CONQUEST net  =    +18969761.4   (89.43% of |value| moved)
+    TOTAL value   =    +19686108.5   (905.775 per rollout)
+    conquest share of NET value = 96.4%   material share = 3.6%
+    eval LEVEL: mean e = +906.2   mean |e| = 1508.2   max |e| = 5960.1
+# wall clock: 616.8s

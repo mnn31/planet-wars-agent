@@ -2233,3 +2233,498 @@ individually significant, seat splits 78-88% on both sides.**
 | websocket smoke + two-phase session | work end to end | both pass, ramp at game 13, worst league round trip 130.5 ms of 200 | **PASS** |
 | exploitable surface | report before/after | strongest adversary **75.0% -> nothing significant** | **PASS** |
 | session adaptation | CI excludes 50% | 52.1% vs 50.0% | **FAIL — not shipped** |
+
+---
+
+# EXPERIMENTS — Incineroar-Z → "Masked Royal" (the evaluation session)
+
+The one lead every previous session left on the table: **what the search is told to optimise**.
+Section 16.5 named it and did not fix it. `FastSim.evaluate` is a signed sum of
+`ships + growthWeight x growth + planetWeight` and a rollout's value is a discounted sum of that
+quantity's deltas, so — the claim to be tested — the objective cannot tell a capture from an
+exchange, and more rollouts only make the search better at exchanges.
+
+## 24. MEASUREMENT ENVIRONMENT (session 4) — read before trusting any wall-clock number
+
+A second agent is building a tournament harness in `ours/sparring/` and `ours/harness/`
+concurrently with this session, on the same machine. Load average moved between 3 and 40 on 11
+cores during the runs below. **Every comparative measurement in this section is therefore run in
+`fixed=` rollout mode**, which the notebook has used since section 2 precisely because it removes
+the clock from the experiment: both sides perform exactly the stated number of rollouts per move,
+so the result is a statement about search *quality* and is bit-for-bit independent of machine
+load. Wall-clock numbers quoted anywhere below are for capacity planning only and are worthless
+as measurements.
+
+Working regime, unchanged from session 3: `fixed = 1200` rollouts per move for both sides, with a
+`fixed = 2400` transfer check on anything promoted.
+
+`Z2` throughout means the shipped agent, `RheaAgent.incineroarZ`:
+
+```
+fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93
+```
+
+Seeds used by this session, none of which appears anywhere earlier in the notebook: `880101`,
+`880110`, `880120`, `880130`, `880140`, `880150`, `991001`.
+
+### 24.1 First, the cheap open item: `transitW = 1.0` does NOT replicate
+
+Section 21 left it as the single unconfirmed positive in the notebook: 66.7% [46.7%, 82.0%] over
+24 games, screened on top of `sizeFloor` but before `discount=0.93` shipped. Re-run against the
+configuration actually shipped, on a seed no experiment has used.
+
+`runExp h2h 60 "<Z2>,transitW=1.0" "<Z2>"`, `fixed=1200` both sides, seed **880101**, 120 games.
+
+| Cell | screen (555017, n=24) | **confirmation (880101, n=120)** |
+|---|---|---|
+| `transitW=1.0` | 66.7% [46.7%, 82.0%] ns | **50.0%** [41.2%, 58.8%] ns, seat 53%/47% |
+
+**60-60. Exactly flat, on 120 games, with the CI half-width down to 8.8 points.** The shipped
+`transitW = 0.85` is validated and the notebook has no unconfirmed positives left. This is the
+fourth screen cell in this notebook to evaporate on a virgin seed (11.3 `horizon=36`, 21.3
+`evalPeriod=5`, 23.7 `discount=0.90`, now this one), which is worth stating as a rate: **of the
+five screen cells ever promoted to a confirmation run on the strength of a single 24-game
+reading, one replicated.**
+
+### 24.2 FORENSICS — measuring the attrition hypothesis, which turns out to be **wrong**
+
+Before designing a fix, measure the defect. New instrument, `ours.ValueTrace` plus
+`FastSim.evaluateParts` and `runExp evaltrace`, both added this session and both off in every
+match. The decomposition is exact and follows from the shape of the evaluation:
+
+```
+e = ourShips - theirShips + ourTerritory - theirTerritory
+    where territory = sum over owned planets of (growthWeight x growth + planetWeight)
+```
+
+**The territory pair can only move when a planet changes owner.** So splitting a rollout's
+discounted delta sum four ways splits its value into exactly the part that is *conquest* and the
+part that is *material* — growth accrual on both sides plus every ship destroyed in combat.
+
+`runExp evaltrace 15 "<Z2>" self plan`, `fixed=1200`, seed **880110**, 30 mirrored self-play
+games, tracing the **one rollout per move that the search actually committed to**: 18,889 moves,
+18,889 traced rollouts, 357,159 evaluation points.
+
+| component of the committed plan's value | net value | share of \|value\| moved |
+|---|---|---|
+| our ships gained (growth, captures) | +1,201,068 | 3.46% |
+| our ships spent or killed | −335,019 | 0.97% |
+| **THEIR ships killed — attrition proper** | **+365,921** | **1.05%** |
+| their ships grown | −1,556,929 | 4.49% |
+| planets gained | +12,235,605 | 35.26% |
+| planets lost | −3,717,721 | 10.71% |
+| their planets taken | +10,963,531 | 31.59% |
+| their planets won | −4,325,382 | 12.46% |
+| **MATERIAL (all four ship terms)** | **−324,960** | **9.97%** |
+| **CONQUEST (all four territory terms)** | **+15,156,033** | **90.03%** |
+| TOTAL | +14,831,073 | (785.2 per rollout) |
+
+**Conquest is 90.0% of everything the objective moves, and 102.2% of its net value. Material is
+10.0% of the magnitude and *minus* 2.2% of the net. Attrition proper — enemy ships destroyed —
+is 1.05%.**
+
+The section 16.5 mechanism is real in *sign* and negligible in *size*, and the arithmetic says why.
+`gwEff = growthFactor x (maxTicks - gameTick - 202)`, so at the start of a 2000-tick game it is
+**1798**; growth rates are drawn from U[0.05, 0.2]. A planet is therefore worth
+`1798 x growth + 10` = **100 to 370** on each side of a flip, i.e. a capture moves the evaluation
+by **200 to 740**. One ship moves it by **1**. Mean fleet size is 5.1 ships (16.2), so the entire
+"a failed attack still scores a positive delta for the attrition it inflicts" effect is worth
+about **five units against a capture's four hundred and seventy.**
+
+> **The evaluation does not fail to distinguish conquest from attrition. It distinguishes them by
+> a factor of roughly a hundred, and it was already doing so in every session of this notebook.**
+> The hypothesis that motivated this session is measurably false, and the measurement that
+> refutes it is a one-line consequence of numbers (`gwEff`, `planetWeight`, `growth`) that were
+> sitting in the constructor the whole time. Section 16.5 reasoned about the *sign* of a term and
+> never checked its *magnitude*.
+
+#### Two things the same run found that are not in any previous section
+
+**(a) The elimination bonus is a much bigger part of the objective than the evaluation is.**
+The `+/-100000` terminal bonus fired in **3,112 of 18,889 traced rollouts (16.5%)** — 2,101 wins
+and 1,011 losses — against a mean rollout value of **785**. For one committed plan in six, the
+objective is not the evaluation at all; it is "does this line eliminate them, or get me
+eliminated", by a factor of 127. That is the search already optimising the true win condition
+wherever it can see it.
+
+**(b) The game never reaches the clock. Not once.**
+
+| statistic | value |
+|---|---|
+| game length, mean / p10 / p50 / p90 / max | **630 / 381 / 582 / 842 / 1026** |
+| `maxTicks` | **2000** |
+| games decided by the tick limit rather than by elimination | **0 / 30 (0.0%)** |
+| games that ever reach `ticksRemaining <= 800` | **0 / 30 (0.0%)** |
+| games that ever reach `ticksRemaining <= 1200` | 7 / 30 (23.3%) |
+| games ending within 5% on final ships ("close games") | **0 / 30 (0.0%)** |
+
+This matters for two reasons and both are load-bearing.
+
+1. **It bounds the phase-aware true-terminal candidate before spending a game on it.** A rollout
+   that plays to `maxTicks` and scores the actual garrison-sign win condition cannot fire at any
+   threshold below ~1000 ticks remaining, because no game ever gets there. The operative terminal
+   condition in this game is **elimination**, not the clock — and the objective already handles
+   elimination, at `+/-100000`. The cell is still run below (`trueTerm=1200`, the only threshold
+   that fires at all) so that the null is measured rather than assumed.
+2. **It exposes a mispricing that IS real.** `gwEff` prices a planet at its production all the way
+   to tick 2000. The game is over, on average, at tick **630**. The evaluation is over-paying for
+   growth by roughly a factor of three relative to the game that actually gets played — which is
+   the opposite direction from the hypothesis this session started with. Hence the `growth=0.5`
+   and `growthCap=700` cells.
+
+**Caveat on the instrument, stated because it looks like a bug and is not one.** The traced run
+and an identical untraced control (`evaltrace ... none`, same seed, different `conc`) return
+byte-identical game statistics and the same 8/30 win rate for side A, which confirms the trace
+does not perturb the agent. That 8/30 is not a seat bias: `evaltrace` derives each side's agent
+seed from `(pairIndex, swap)` explicitly rather than from `RunExp.seededFactory`'s call counter,
+so it is fully deterministic and the two seed families simply happened to split that way on these
+15 maps. Win rates from `evaltrace` are not a measurement; `h2h` is.
+
+### 24.3 The screen — five hypotheses, four nulls and one large effect
+
+Every candidate is a new constructor parameter defaulting to the old behaviour, so `torracat()`,
+`incineroar()` and `incineroarZ()` are untouched. Verified: `runExp vsone 4 TitansHeuristic
+"<Z2>"` and `runExp h2h 6 "<Z2>" "<Incineroar>"` at `conc=1` give **bit-identical results before
+and after** every change in this section (`11-1-0`, seat `100%/83%`, seed 990001), and
+`FastSimDiffTest` is green — `step()` was not touched at all.
+
+`runExp sweep 10 "<Z2>" ...`, `fixed=1200` both sides, seed **880120** (virgin), 20 games/cell.
+Win rate is the variant's.
+
+| Candidate | what it does | W-L | Win rate vs Z2 | Wilson 95% CI | verdict |
+|---|---|---|---|---|---|
+| `oppShipW=0.85` | attrition asymmetry: their ships worth 0.85 of ours, so a non-flipping exchange is strictly negative | 8-12 | 40.0% | [21.9%, 61.3%] | flat/negative |
+| `oppShipW=0.6` | same, stronger | 9-11 | 45.0% | [25.8%, 65.8%] | flat |
+| **`squash=1000`** | **`e -> S x tanh(e/S)`: only the SIGN of the margin is worth paying for** | **17-3** | **85.0%** *SIG* | **[64.0%, 94.8%]** | **large** |
+| `termW=1.0` | undiscounted extra weight on the horizon state's evaluation | 8-12 | 40.0% | [21.9%, 61.3%] | flat/negative |
+| `termTerrW=1.0` | undiscounted extra weight on the horizon state's **ownership structure** alone | 5-15 | **25.0%** *SIG WORSE* | [11.2%, 46.9%] | **worse** |
+| `trueTerm=1200` | phase-aware TRUE-TERMINAL rollouts: play to `maxTicks`, score the real win condition | 12-8 | 60.0% | [38.7%, 78.1%] | ns |
+| `pwDecay=300` | fade `planetWeight` to zero over the last 300 ticks (it never decayed; `growthWeight` does) | 12-8 | 60.0% | [38.7%, 78.1%] | ns |
+| `growth=0.5` | halve `gwEff`, which prices a planet to tick 2000 in a game that ends at tick 630 | 10-10 | 50.0% | [29.9%, 70.1%] | exactly flat |
+| `growthCap=700` | same idea, as a cap rather than a scale | 13-7 | 65.0% | [43.3%, 81.9%] | ns |
+
+Read as a set this is a clean, interpretable result, and it is not the result the session was
+commissioned to find:
+
+1. **The attrition asymmetry does nothing, in both directions of strength.** That is exactly what
+   24.2 predicts: you cannot fix a term that is 1% of the objective by re-weighting it.
+2. **Emphasising the terminal state is actively harmful**, and *more* harmful the more purely it
+   is aimed at ownership (`termTerrW` 25.0%, significantly worse; `termW` 40.0%). This corroborates
+   section 23.5 from the other end: that section found a *steeper* discount is better, i.e. less
+   weight on the horizon and more on the near term, and `termW`/`termTerrW` push the opposite way.
+   **Both measurements agree that the rollout's horizon state is the least trustworthy thing in it**
+   — which makes mechanistic sense, since it is 160 ticks of heuristic tail away and the opponent
+   is modelled as doing nothing.
+3. **The true-terminal candidate cannot be evaluated at any interesting threshold** and at the only
+   one that fires is a null. 24.2(b) said why in advance.
+4. **The growth over-pricing is real arithmetic and worth nothing in play.** `growth=0.5` lands on
+   exactly 10-10. Section 2 measured the same cell at 51.2% on a completely different agent three
+   sessions ago; it is a genuinely robust null.
+5. **The one thing that works is the one thing that changes what a margin is worth.**
+
+### 24.4 `squash` — confirmation on a virgin seed
+
+`runExp h2h 40 "<Z2>,squash=1000" "<Z2>"`, `fixed=1200` both sides, seed **880130**, which no
+screen or earlier run has used. 40 mirrored pairs = 80 games.
+
+| Block | seed | W-L | Win rate vs Z2 | Wilson 95% CI | seat P1 / P2 |
+|---|---|---|---|---|---|
+| screen | 880120 | 17-3 | 85.0% | [64.0%, 94.8%] | 80% / 90% |
+| **confirmation** | **880130** | **62-18** | **77.5%** *SIG* | **[67.2%, 85.3%]** | **80% / 75%** |
+| pooled | — | 79-21 | **79.0%** | [70.0%, 85.8%] | — |
+
+**It replicates, on 80 games, with both seats above 75%.** This is the second cell in four
+sessions to survive a virgin-seed confirmation (the other was `discount=0.93`), and like that one
+it has a mechanism that was written down before the confirmation ran rather than after.
+
+#### Why it works, stated as arithmetic rather than as a story
+
+The league scores the **sign** of the final ship difference. Draws are discarded, so margin is
+worth exactly nothing. The evaluation is linear in margin and, measured in 24.2, sits at
+**mean |e| = 1609** with a maximum of 5789 — so the search has been buying the 1600th point of a
+lead at the same marginal rate as the 16th, and spending its resolution on positions whose sign is
+not in doubt.
+
+`S x tanh(e/S)` at `S = 1000` is the old evaluation to first order near parity (`tanh x ~ x`) and
+has derivative `1 - tanh^2(1.61) = 0.14` at the *mean* observed evaluation. In the delta
+formulation that the rollout actually sums, this re-prices every delta by where it happens: a
+capture that moves the position from +2000 to +2400 is now worth almost nothing, while one that
+moves it from -100 to +300 is worth nearly its full 400. **That is a direct implementation of
+"only the sign matters", and it is the objective the scoring rule implies.**
+
+Note what this says about the session's premise. The defect was never that the objective confused
+conquest with attrition — 24.2 measured that ratio at about 100:1 in conquest's favour. The defect
+is one level up: the objective was **linear in a quantity whose only payoff is its sign**.
+
+### 24.5 Pre-registration of the gate, written before the gate ran
+
+- **Candidate**: `Masked Royal` = Incineroar-Z + `evalSquash = 1000`. Fixed now; the scale map in
+  24.6 is exploratory and **will not be allowed to change the candidate in this session**, because
+  a value picked by looking at a map and then gated on the same evidence is the mistake sections
+  11.3, 21.3 and 23.7 all record.
+- **Primary**: >= 200 mirrored games versus Incineroar-Z at `fixed=1200`, across two master seeds
+  no screen has used, **each block individually Wilson-95%-significant**.
+- **Transfer**: a positive block at `fixed=2400`.
+- **No regression**: gauntlet (currently a 100.0% sweep), qualifier (100%), `FastSimDiffTest`, and
+  head to head versus Torracat and Incineroar at least as good as Incineroar-Z's own numbers.
+- **Honest-null clause**: if the second block's CI includes 50%, nothing is promoted and the
+  section is written up as a failed replication.
+
+### 24.6 The `squash` scale map — a broad plateau, not a tuned knife-edge
+
+`runExp sweep 10 "<Z2>" ...`, `fixed=1200`, seed **880150** (virgin), 20 games/cell. Exploratory
+by pre-registration (24.5); it cannot move the gate candidate.
+
+| `squash` (S) | `tanh` derivative at the mean observed \|e\| = 1609 | W-L | Win rate vs Z2 | Wilson 95% CI |
+|---|---|---|---|---|
+| 400 | 0.002 (near-total saturation) | 14-6 | 70.0% | [48.1%, 85.5%] |
+| **1000** | 0.14 | **79-21** over 100 games (24.3 + 24.4) | **79.0%** *SIG* | [70.0%, 85.8%] |
+| 2000 | 0.44 | 14-6 | 70.0% | [48.1%, 85.5%] |
+| 4000 | 0.85 (very mild) | 17-3 | 85.0% *SIG* | [64.0%, 94.8%] |
+| off (linear) | 1.00 | — | 50% by definition | — |
+
+**Every value from 400 to 4000 beats the linear evaluation, across a factor of ten in scale and a
+factor of four hundred in how hard it saturates.** That is the most valuable line in this section
+after 24.2, because it says the result is not a tuned constant that happened to fit seed 880120 —
+it is the *concavity itself* that pays, and the amount barely matters. A hyper-parameter that only
+works in a narrow window is a lottery ticket; one that works across the whole range it was mapped
+over is a mechanism.
+
+It also means no scale in this range is meaningfully "the optimum" at these sample sizes, and
+chasing one would be exactly the mistake 23.7 records. `S = 1000` ships because it is the value
+that was screened, confirmed on a virgin seed and pre-registered — not because the map says it is
+best.
+
+### 24.7 THE GATE — `Masked Royal` = Incineroar-Z + `evalSquash = 1000`
+
+Run against the pre-registration in 24.5, which was written before any of these numbers existed.
+
+#### (a) Primary: head to head versus Incineroar-Z — **PASSED**
+
+`runExp h2h <pairs> "<Z2>,squash=1000" "<Z2>"`, `fixed=1200` both sides.
+
+| Block | seed | W-L-D | Masked Royal win rate | Wilson 95% CI | seat P1 / P2 | CI excludes 50%? |
+|---|---|---|---|---|---|---|
+| 1 | 880130 | 62-18-0 | **77.5%** | [67.2%, 85.3%] | 80% / 75% | **yes** |
+| 2 | 880140 | 77-43-0 | **64.2%** | [55.3%, 72.2%] | 65% / 63% | **yes** |
+| **pooled** | — | **139-61-0** | **69.5%** | **[63.0%, 75.7%]** | — | **yes** |
+
+**200 mirrored games across two master seeds no screen used, each block individually significant,
+and both seats above 60% in both blocks.**
+
+Stated honestly: the three readings run 85.0% (n=20) -> 77.5% (n=80) -> 64.2% (n=120), i.e. the
+effect shrank every time the sample grew. That is the classic signature of regression to the mean
+on top of a real effect, and the pooled 69.5% [63.0%, 75.7%] over 200 games is the number to
+believe — not the 85% the screen advertised. It is comfortably significant and it is roughly the
+size of `sizeFloor` (70.0%), the biggest change of the previous session.
+
+#### (b) Regime transfer — **PASSED, and it gets bigger**
+
+`runExp h2h 25 "<Z2@2400>,squash=1000" "<Z2@2400>"`, `fixed=2400` both sides, seed **880160**.
+
+| Regime | rollouts/move | W-L | Masked Royal win rate | Wilson 95% CI |
+|---|---|---|---|---|
+| working | 1200 | 139-61 | 69.5% | [63.0%, 75.7%] |
+| **double** | **2400** | **39-11** | **78.0%** *SIG* | **[64.8%, 87.2%]** |
+
+**The advantage grows with search budget**, exactly as `sizeFloor` did (70.0% -> 87.5%, section
+20.4). That is the signature that matters for the league, where the real agent runs at ~5x this
+rollout count: a change that fixes *what* the search optimises compounds with search depth,
+whereas a change that merely compensates for a shallow search washes out. It also directly
+falsifies the worry that squashing works by hiding search error.
+
+#### (c) Gauntlet — **PASSED, sweep held at 100%**
+
+`runExp gauntlet2 10 "<MR>" "<Z2>"`, matched interleaved run in one process, `fixed=1200`, seed
+**880170**, 20 games per matchup per configuration.
+
+| Opponent | Incineroar-Z | **Masked Royal** |
+|---|---|---|
+| TitansHeuristic | 100.0% [83.9, 100.0] | **100.0%** [83.9, 100.0] |
+| GalacticArmada | 100.0% [83.9, 100.0] | **100.0%** [83.9, 100.0] |
+| PassivePuncher | 100.0% [83.9, 100.0] | **100.0%** [83.9, 100.0] |
+| GreedyHeuristic | 100.0% [83.9, 100.0] | **100.0%** [83.9, 100.0] |
+| **mean** | **100.0%** | **100.0%** |
+
+160 games, zero losses on either side. As section 16.1 said, the sparring field has no resolving
+power left — this is a check that nothing broke, not a measurement of strength.
+
+#### (d) Qualifier — **PASSED, 100%**
+
+`runExp qual 25 <cfg>`, `GameParams(numPlanets=20, maxTicks=1000)`, `fixed=1200`, seed 880182,
+100 games per configuration (50 vs CarefulRandom, 50 vs GreedyHeuristic).
+
+| Configuration | QUALIFIER average |
+|---|---|
+| Incineroar-Z | 100.0% |
+| **Masked Royal** | **100.0%** |
+
+#### (e) Head to head versus the earlier lineage — **PASSED, and better than Z on both**
+
+`runExp sweep 15 "<base>" "<Z2>" "<MR>"`, i.e. both configurations against the same base on the
+same seed, 30 games per cell. This is the "sanity: should be >= Z's numbers" condition.
+
+| Base | Incineroar-Z | **Masked Royal** |
+|---|---|---|
+| Incineroar (seed 880180) | 27-3 = 90.0% [74.4%, 96.5%] | **29-1 = 96.7%** [83.3%, 99.4%] |
+| Torracat (seed 880181) | 25-5 = 83.3% [66.4%, 92.7%] | **27-3 = 90.0%** [74.4%, 96.5%] |
+
+#### (f) Differential tests and cost — **PASSED**
+
+- `./gradlew :app:test --rerun-tasks` — **BUILD SUCCESSFUL**, including `FastSimDiffTest`.
+  `FastSim.step` was not touched at all this session; `evaluate` gained an overload whose default
+  argument (`oppShipWeight = 1.0`) is bit-identical, and two new read-only functions
+  (`evaluateParts`, `evaluateTerritory`) that nothing in the hot path calls.
+- Reproduction: `runExp vsone 4 TitansHeuristic "<Z2>"` and `runExp h2h 6 "<Z2>" "<Incineroar>"`
+  at `conc=1`, seed 990001, give **bit-identical results on the jar built before this session and
+  the jar built after it** (`11-1-0`, seat `100%/83%`). `torracat()`, `incineroar()` and
+  `incineroarZ()` reproduce exactly.
+- Throughput (`runExp bench`, budget 150 ms, single thread, idle machine — a wall-clock number,
+  quoted only for cost):
+
+| planets | Incineroar-Z rollouts/move | Masked Royal rollouts/move | cost |
+|---|---|---|---|
+| 10 | 11400 | 11037 | −3.2% |
+| 20 | 6615 | 6422 | −2.9% |
+| 30 | 3365 | 3275 | −2.7% |
+
+~21 `tanh` calls per rollout cost **3% of the search**. Gate condition (b) says the change is
+worth *more* at higher rollout counts, so this is bought back many times over.
+
+#### Gate summary — **Masked Royal earns the name**
+
+| Gate condition (pre-registered in 24.5) | Required | Delivered | verdict |
+|---|---|---|---|
+| h2h vs Incineroar-Z | CI excludes 50%, n >= 200, two virgin seeds, **each individually significant** | **69.5% [63.0%, 75.7%] over 200 games**; blocks 77.5% and 64.2%, both significant | **PASS** |
+| regime transfer | a positive block at `fixed=2400` | **78.0% [64.8%, 87.2%]** *SIG* — larger than at 1200 | **PASS** |
+| gauntlet | no regression from the 100% sweep | **100.0% vs 100.0%**, all four matchups, 160 matched games | **PASS** |
+| qualifier | ~100% | **100.0%** | **PASS** |
+| differential tests | green | green, and `step()` untouched | **PASS** |
+| vs Torracat / Incineroar | at least Incineroar-Z's numbers | **96.7% vs 90.0%** and **90.0% vs 83.3%** | **PASS** |
+| earlier factories reproduce | bit-exact | bit-exact on two independent commands | **PASS** |
+
+`RheaAgent.maskedRoyal(timeBudgetMillis)` is added. **`ours/server/ServerMain.kt` still serves
+`incineroarZ` and was deliberately not edited — it is outside this session's file boundary. The
+deployment is a one-line factory swap and is the first thing the next session should do.**
+
+### 24.8 The forensic, after — what the winning change actually did to the agent
+
+The same instrument, the same seed, the same 15 maps as 24.2, re-run on Masked Royal.
+
+| | Incineroar-Z | **Masked Royal** |
+|---|---|---|
+| rollouts traced | 18,889 | 21,734 |
+| **rollouts whose plan ELIMINATES the opponent** | 2,101 = **11.1%** | **5,056 = 23.3%** |
+| **rollouts whose plan gets US eliminated** | 1,011 = **5.4%** | **583 = 2.7%** |
+| ratio, our elimination : theirs | 2.1 : 1 | **8.7 : 1** |
+| conquest share of \|value\| moved | 90.03% | 89.43% |
+| **material (all ship terms), net** | **−324,960** | **+716,347** |
+| attrition proper (their ships killed) | 1.05% | **1.44%** |
+| planets lost | 10.71% | **8.66%** |
+| their planets won back | 12.46% | **9.88%** |
+| mean evaluation level `e` | +166.6 | **+906.2** |
+| game length, mean / p90 / max | 630 / 842 / 1026 | **724 / 1133 / 1481** |
+| games decided by the tick limit | 0 / 30 | **0 / 30** |
+
+Three things, and the first is the finding of the session.
+
+1. **The committed plan reaches elimination twice as often and self-eliminates half as often.**
+   That is the mechanism, and it is not the mechanism anyone predicted. Squashing bounds the
+   evaluation at `+/-S`, which bounds the discounted delta sum — but it does **not** bound the
+   `+/-100000` elimination bonus. Capping what a margin can be worth therefore *raises the
+   relative weight of actually winning*, and since 24.2(b) established that **no game in this
+   notebook is ever decided by the clock**, elimination is the win condition. The squash did not
+   make the agent a better accountant; it made the objective care about ending the game.
+2. **Attrition went UP, not down** (1.05% -> 1.44%), and the material term flipped from net
+   negative to net positive. The change that won is the change that made the agent trade *more*.
+   Any residual attachment to the section 16.5 hypothesis should end here: it was refuted by the
+   before-measurement (24.2) and then refuted again, in the opposite direction, by the effect of
+   the fix.
+3. **It holds its planets.** Planets lost 10.71% -> 8.66% and planets won back by the opponent
+   12.46% -> 9.88%, while planets gained is flat. The agent is not capturing more; it is
+   *keeping* more and converting the position instead of trading it away — which is what
+   "stop paying for margin, start paying for the sign" looks like from the outside.
+
+## 25. Summary, and the honest ledger
+
+### What shipped
+
+**Masked Royal = Incineroar-Z + `evalSquash = 1000`.** One number, one line in the rollout, and it
+is the only change of the session that survived a virgin-seed confirmation.
+
+```kotlin
+private fun sq(e: Double) = if (!squashOn) e else evalSquash * tanh(e / evalSquash)
+```
+
+### The three things that were actually learned
+
+1. **The hypothesis this session was commissioned to fix is measurably false, and measuring it
+   took one run.** Section 16.5 concluded from the *sign* of a term that the search "cannot
+   distinguish conquest from attrition". Decomposing the objective (24.2) puts conquest at 90.0%
+   of everything it moves and attrition at 1.05% — a ratio of roughly 100:1 — and the arithmetic
+   that says so (`gwEff ~ 1798`, growth in [0.05, 0.2], `planetWeight = 10`, one ship = 1 unit)
+   was sitting in the constructor for four sessions. **Three sessions of this notebook found real
+   defects by reasoning about mechanism and then measuring. This session's contribution is the
+   case where the reasoning was right about direction and wrong by two orders of magnitude about
+   size — and where only the measurement could tell.**
+2. **The real defect was one level up: the objective was linear in a quantity whose only payoff is
+   its sign.** The league discards margin and scores the sign of the final ship difference. The
+   evaluation sat at a mean absolute value of 1609 and was linear all the way out. Making it
+   concave is worth **69.5%** over 200 games, and — the part that makes it a mechanism rather than
+   a fitted constant — **every scale from 400 to 4000 wins** (24.6), across a factor of 400 in how
+   hard it saturates.
+3. **The route by which it wins is elimination, not accounting** (24.8). Bounding the evaluation
+   raises the relative weight of the unbounded `+/-100000` terminal bonus; committed plans reach
+   the opponent's elimination 23.3% of the time against 11.1%, and self-eliminate 2.7% against
+   5.4%. This is only sensible because 24.2(b) established that **no game is ever decided by the
+   tick limit** — mean length 630 out of `maxTicks = 2000`, 0 of 30 reaching the clock. The
+   agent's terminal condition is elimination and now the objective knows it.
+
+### Negative and null results — the honest list
+
+| Candidate | Best reading | Verdict |
+|---|---|---|
+| `transitW = 1.0` — the notebook's last unconfirmed positive (21) | 60-60 = **50.0%** over 120 games | **dead.** Shipped 0.85 validated |
+| `oppShipW = 0.85` / `0.6` — attrition asymmetry, the session's commissioned fix | 40.0% / 45.0% | **dead**, and 24.2 says why in advance |
+| `termW = 1.0` — undiscounted terminal-evaluation weight | 40.0% | flat/negative |
+| `termTerrW = 1.0` — undiscounted terminal-**ownership** weight | **25.0%** *SIG WORSE* | **worse.** Agrees with 23.5 from the other side: the rollout's horizon state is its least trustworthy part |
+| `trueTerm = 1200` — true-terminal endgame rollouts scoring the real win condition | 60.0%, ns | null, and *unmeasurable* at any tighter threshold: 0/30 games ever reach `ticksRemaining <= 800` |
+| `pwDecay = 300` — fade `planetWeight` in the endgame (it never decayed; `growthWeight` does) | 60.0%, ns | null. A real mispricing worth nothing |
+| `growth = 0.5`, `growthCap = 700` — `gwEff` prices to tick 2000; games end at tick 630 | 50.0% (exactly 10-10) / 65.0% | null. Robust: section 2 measured 51.2% on a different agent three sessions ago |
+
+Two of these are worth more than their win rates. **`termTerrW` failing significantly** is
+independent corroboration of 23.5's discount finding, from the opposite direction. And **the
+growth over-pricing being a genuine three-fold arithmetic error that is worth exactly nothing in
+play** is a useful reminder that "this number is wrong" and "fixing this number wins games" are
+different claims — which is the same lesson 24.2 teaches about 16.5, one level down.
+
+### What was NOT done, and why
+
+- **`ours/server/ServerMain.kt` still serves `incineroarZ`.** Deploying Masked Royal is a one-line
+  factory swap, and that file is outside this session's agreed file boundary (another agent was
+  building `ours/sparring/` and `ours/harness/` concurrently). **This is the highest-value ten
+  seconds of work available and it should be the next session's first action.**
+- **The websocket smoke test and two-phase session test were not re-run.** They exercise the
+  serving path and time management, neither of which changed: `evalSquash` is a pure function of
+  the evaluation inside the rollout. The 3% throughput cost is far inside the existing safety
+  margin (worst league round trip was 130.5 ms of 200 in 23.2).
+- **No AntiCat round 4.** Three rounds against Incineroar-Z found nothing significant (23.6) and
+  the change this session makes is to the objective, not to the exploitable action encoding that
+  programme was built to probe.
+- **The `squash` scale was not optimised.** Deliberately — 24.6 maps it and finds a plateau, and
+  23.7 records what happens when a value is picked off a map and gated on the same evidence.
+
+### The one thing I would tell the next person
+
+**Check the magnitude, not just the sign.** Every structural defect this notebook has found was
+found by asking "what is the mechanism?" — and that has worked three times out of four. The
+fourth time, section 16.5, the mechanism was real, the reasoning was correct, and the effect was
+1% of the objective. It cost a session to find that out, and one twenty-minute instrumented run
+to prove it. **Before designing a fix for a term, measure what fraction of the objective that
+term is.** `ours.ValueTrace` and `runExp evaltrace` now do that in one command; they are twenty
+lines and they should be the first thing pointed at any future claim about the evaluation.
+
+The corollary is where the remaining headroom probably is. The objective's largest single
+component is now the **elimination bonus** — an unbounded `+/-100000` against a squashed
+evaluation bounded by roughly `+/-2000`, firing in a quarter of all committed rollouts. Nobody has
+ever swept it, and it is now, by construction, the biggest number in the value function.
