@@ -140,3 +140,53 @@ Planned evolutions:
 - **Do NOT port more gates from one-ply agents.** `reinforceGate` is the cautionary case: correct
   reasoning, **-18 points**, because a search with a forward model already prices the launches a
   veto would remove.
+
+---
+
+## "PerishSong" — the reserve weapon that was NOT built (session 6)
+
+**No new version.** The session's candidate — `wolfesIncineroar()` + `fracSet = "aware"` +
+`attackMargin = 2.0` — **failed its pre-registered gate**, so per the honest-null clause there is
+no `perishSong()` factory, no lineage entry and no change to what is served.
+**`RheaAgent.wolfesIncineroar()` remains the champion, and `ours/server/ServerMain.kt` is
+unchanged.** Full account in EXPERIMENTS.md sections 29-35.
+
+| Gate condition | Required | Delivered | verdict |
+|---|---|---|---|
+| h2h vs `wolfesIncineroar()` | n >= 200, two virgin seeds, each individually significant | 68.0% then **45.0%**; pooled 56.5% [49.6%, 63.2%] | **FAIL** |
+| transfer at `fixed=2400` | a positive block | **48.0%** [38.5%, 57.7%] over 100 games | **FAIL** |
+| vs `maskedRoyal` | >= Wolfe's 61.5% | **50.0%**, where Wolfe is 60.0% on the same maps | **FAIL** |
+| gauntlet / qualifier / diff tests / vs NecrozmaAgent | no regression | 100.0% / 100.0% / green / 62.0% (Wolfe 44.0%) | pass |
+
+Post-gate, **400 mirrored games** put the candidate at **55.0% [50.1%, 59.8%]** at the working
+budget and **48.0%** at double it. It is a small, real, **map-dependent** effect that decays with
+search depth — the signature of a tuning parameter, and **no tuning parameter has gated in six
+sessions.**
+
+### What this session establishes for the lineage
+
+- **NecrozmaAgent is now in the opponent pool** (`runExp` opponent spec `necro:<k=v,...>`), and the
+  champion's baseline against it is **50.8%** (63-61 over 124 games). On one interleaved seed the
+  whole lineage measured **Incineroar-Z 22.0% → Masked Royal 30.0% → Wolfe's Incineroar 52.0%** —
+  the first **external** confirmation that the last two promotions are real rather than artefacts
+  of self-play.
+- **Dossier leaks (c) and (d) are closed.** Launch-slot pricing is significantly harmful and
+  monotone in its weight (13.3% at `slotW=300`); its premise was stale, because `sizeFloor` had
+  already cut the slot-lock rate from 72.7% to 41.5%. Union source selection remains untested and
+  is still contraindicated by NECROZMA.md 7.3(5).
+- **Evacuation and the arrival-gated reinforcement estimator are both nulls**, each measured
+  against a provably-null mirror control on the same 60 maps.
+- **16.2's "48% of arriving fleets are repelled" is closed.** Driven to 25.3% — one point off the
+  reference agent — and worth approximately nothing.
+- **Timing**: on a quiet host the champion's worst warm move at 30 planets is **127.56 ms against a
+  127.5 ms deadline**, so section 27.11's 136.95 ms flag was machine load. 960 real websocket moves,
+  **zero timeouts**, league worst case 134 ms against 200 ms. The anytime clock is built and
+  **shipped off**. One marginal item found: the qualifier's first game touches **40.11 ms against a
+  40 ms admission timeout**; `AGENT_BUDGET_MS=30` is the fix if we are ever re-admitted.
+- **Competition scoring update** (organiser thread, issue #175): the CoG 2026 final ranking is
+  **average win rate**, backed by a round robin of the top N distinct entries; `litten`, `torracat`
+  and `incineroar` are retired from the league. Those three factories stay in the code as the
+  notebook's **reproducibility anchors**.
+
+New parameters in `RheaAgent`, all measured, all **defaulting off**, none shipped: `slotW`,
+`slotMode`, `evac`, `evacMode`, `reinforceSize`, `anytime`, `anytimeCapFraction`.

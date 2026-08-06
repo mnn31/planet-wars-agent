@@ -85,9 +85,10 @@ private fun overhead(planets: Int, moves: Int, legacy: Boolean) {
  * the acceptance check for the two-phase time management: game 1..rampAfterGames must report the
  * qualifier budget and the rest the league budget.
  */
-private fun session(games: Int, ticks: Int, planets: Int) {
+private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = false) {
     val port = freePort()
-    val server = QuietGameAgentServer(port = port, agentClass = LeagueRheaAgent::class)
+    val agentClass = if (anytime) AnytimeLeagueAgent::class else LeagueRheaAgent::class
+    val server = QuietGameAgentServer(port = port, agentClass = agentClass)
     Thread { server.start(wait = true) }.apply { isDaemon = true }.start()
 
     val remote = RemoteAgent("<unused>", port = port)
@@ -138,6 +139,7 @@ fun main(args: Array<String>) {
             games = args.getOrNull(1)?.toIntOrNull() ?: 30,
             ticks = args.getOrNull(2)?.toIntOrNull() ?: 20,
             planets = args.getOrNull(3)?.toIntOrNull() ?: 20,
+            anytime = args.getOrNull(4)?.toBoolean() ?: false,
         )
         else -> error("unknown mode $mode")
     }

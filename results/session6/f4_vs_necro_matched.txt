@@ -1,0 +1,6 @@
+# RunExp mode=vsxsweep conc=4 seed=881002 cores=11
+# screening vs Necro[fixed=1200], 25 pairs (50 games) each
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true] vs Necro[fixed=1200]          26- 24- 0  WR= 52.0%  CI=[38.5%, 65.2%]  seat P1/P2=68%/36%  maxMs A/B=156/158  slow=13332/13881  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000] vs Necro[fixed=1200]          15- 35- 0  WR= 30.0%  CI=[19.1%, 43.8%]  seat P1/P2=24%/36%  maxMs A/B=131/140  slow=6407/11712  exc=0/0
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93] vs Necro[fixed=1200]          11- 39- 0  WR= 22.0%  CI=[12.8%, 35.2%]  seat P1/P2=12%/32%  maxMs A/B=236/255  slow=8620/14337  exc=0/0
+# wall clock: 1693.3s

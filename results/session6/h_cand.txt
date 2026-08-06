@@ -1,0 +1,11 @@
+# RunExp mode=forensics conc=5 seed=881095 cores=5
+# forensics: Rhea[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true,fracSet=aware,atkMargin=2] vs self,necro:fixed=1200, 12 pairs each -> results/session6/h_cand.tsv
+    ... self 5/12 pairs
+    ... self 10/12 pairs
+DONE self
+self                        8- 16 of  24  WR= 33.3%  CI=[18.0%, 53.3%]
+    ... Necro[fixed=1200] 5/12 pairs
+    ... Necro[fixed=1200] 10/12 pairs
+DONE Necro[fixed=1200]
+Necro[fixed=1200]          15-  9 of  24  WR= 62.5%  CI=[42.7%, 78.8%]
+# wall clock: 735.7s

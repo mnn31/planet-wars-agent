@@ -95,6 +95,14 @@ data class RheaCfg(
     val elimSpeedW: Double = 0.0,
     val projectDef: Boolean = false,
     val reinforceGate: Boolean = false,
+    // ---- session 6: launch-slot pricing and evacuation ----
+    val slotW: Double = 0.0,
+    val slotMode: String = "count",
+    val evac: Boolean = false,
+    val evacMode: String = "fallback",
+    val reinforceSize: Boolean = false,
+    val anytime: Boolean = false,
+    val anytimeCap: Double = 0.95,
     // ---- session-adaptive wrapper (ours/SessionAdaptiveAgent.kt) ----
     val adapt: Boolean = false,
     val adaptFrom: Int = 4,
@@ -120,6 +128,9 @@ data class RheaCfg(
         elimOn = elimOn, elimBonus = elimBonus, elimDiscount = elimDisc, elimSquashIn = elimSq,
         elimSpeedW = elimSpeedW,
         projectDefence = projectDef, reinforceGate = reinforceGate,
+        slotW = slotW, slotMode = slotMode, evac = evac, evacMode = evacMode,
+        reinforceSize = reinforceSize,
+        anytime = anytime, anytimeCapFraction = anytimeCap,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -187,6 +198,13 @@ fun parseCfg(spec: String): RheaCfg {
             "elimSpeedW" -> c.copy(elimSpeedW = v.toDouble())
             "projectDef" -> c.copy(projectDef = v.toBoolean())
             "reinforceGate" -> c.copy(reinforceGate = v.toBoolean())
+            "slotW" -> c.copy(slotW = v.toDouble())
+            "slotMode" -> c.copy(slotMode = v)
+            "evac" -> c.copy(evac = v.toBoolean())
+            "evacMode" -> c.copy(evacMode = v)
+            "reinforceSize" -> c.copy(reinforceSize = v.toBoolean())
+            "anytime" -> c.copy(anytime = v.toBoolean())
+            "anytimeCap" -> c.copy(anytimeCap = v.toDouble())
             "adapt" -> c.copy(adapt = v.toBoolean())
             "adaptFrom" -> c.copy(adaptFrom = v.toInt())
             "adaptAtk" -> c.copy(adaptAtk = v.toDouble())
@@ -243,6 +261,12 @@ class SeatResult(val nameA: String, val nameB: String) {
 fun significantlyBetter(r: SeatResult): Boolean = r.ci.first > 0.5
 
 private const val SLOW_MS = 40.0
+
+// session 6: aggregate "did the new decode option ever fire" counters, filled by `evaltrace`
+private val evacFiredTotal = java.util.concurrent.atomic.AtomicLong()
+private val evacConsideredTotal = java.util.concurrent.atomic.AtomicLong()
+private val rsFiredTotal = java.util.concurrent.atomic.AtomicLong()
+private val rsLateTotal = java.util.concurrent.atomic.AtomicLong()
 
 fun runMatch(
     nameA: String, fa: AgentFactory,
@@ -382,11 +406,67 @@ fun namedOpponent(spec: String): Pair<String, AgentFactory> {
         "greedy", "greedyheuristic" -> "GreedyHeuristic" to { GreedyHeuristicAgent() as PlanetWarsAgent }
         "careful", "carefulrandom" -> "CarefulRandom" to { CarefulRandomAgent() as PlanetWarsAgent }
         "anticat" -> spec to antiCatFactory(spec)
+        // The strongest non-lineage opponent available: the Necrozma workstream's from-scratch
+        // Masked-Royal-class search plus its own exact projection. EXPERIMENTS.md 28 flags the
+        // sparring field as a saturated regression floor with no resolving power left, and
+        // NECROZMA.md 5.8 puts this agent dead even with Masked Royal at equal rollouts, which
+        // makes it the only external instrument in the building. Spec: "necro:<k=v,...>",
+        // e.g. "necro:fixed=1200".
+        "necro", "necrozma" -> {
+            val body = spec.substringAfter(':', "")
+            "Necro[$body]" to necroFactory(body, "N$body")
+        }
         "rhea" -> {
             val cfg = spec.substringAfter(':')
             "Rhea[$cfg]" to seededFactory(parseCfg(cfg), "OPP$cfg")
         }
         else -> throw IllegalArgumentException("unknown opponent '$spec'")
+    }
+}
+
+/**
+ * Build a [ours.sparring.necrozma.NecrozmaAgent] from a `k=v,...` spec, mirroring
+ * `ours.sparring.necrozma.RunNecro.necroFactory` exactly (same defaults, same seeding scheme) so
+ * that a number taken here is comparable to one taken in NECROZMA.md. Nothing under
+ * `ours/sparring/necrozma/` is modified; this only calls its public constructor.
+ */
+private fun necroFactory(body: String, label: String): AgentFactory {
+    val m = body.split(',').filter { it.isNotBlank() }.associate {
+        val (k, v) = it.split('=', limit = 2); k.trim() to v.trim()
+    }
+    fun i(k: String, d: Int) = m[k]?.toInt() ?: d
+    fun dd(k: String, d: Double) = m[k]?.toDouble() ?: d
+    fun b(k: String, d: Boolean) = m[k]?.toBoolean() ?: d
+    val counter = AtomicInteger()
+    val base = label.hashCode().toLong() * 0x9E3779B97F4A7C15uL.toLong()
+    return {
+        ours.sparring.necrozma.NecrozmaAgent(
+            horizon = i("horizon", 42),
+            macroTicks = i("macro", 1),
+            tailTicks = i("tail", 160),
+            growthFactor = dd("growth", 1.0),
+            planetWeight = dd("planetW", 10.0),
+            transitWeight = dd("transitW", 0.85),
+            discount = dd("discount", 0.93),
+            evalPeriod = i("evalPeriod", 10),
+            probMutation = dd("pmut", 0.15),
+            restartAfter = i("restart", 400),
+            srcRanks = i("src", 4),
+            tgtRanks = i("tgt", 4),
+            evalSquash = dd("squash", 1000.0),
+            elimBonus = dd("elim", 100000.0),
+            fixedRollouts = i("fixed", 0),
+            timeBudgetMillis = (m["budget"]?.toLong() ?: 40L),
+            warmup = b("warmup", true),
+            rngSeed = base + counter.getAndIncrement() * 0x100000001B3L,
+            project = b("project", true),
+            timedDefence = b("timedDef", true),
+            srcMode = m["srcMode"] ?: "garrison",
+            slotW = dd("slotW", 0.0),
+            evac = b("evac", false),
+            reinforce = b("reinforce", true),
+            sizeFloor = b("sizeFloor", true),
+        ) as PlanetWarsAgent
     }
 }
 
@@ -757,6 +837,10 @@ fun main(args: Array<String>) {
                             if (endTick > params.maxTicks - 1) ranOut++
                             if (relMargin < 0.05) { close++; if (aWon) closeWins++ }
                         }
+                        evacFiredTotal.addAndGet(agA.evacFired)
+                        evacConsideredTotal.addAndGet(agA.evacConsidered)
+                        rsFiredTotal.addAndGet(agA.reinforceSizeFired)
+                        rsLateTotal.addAndGet(agA.reinforceSizeLate)
                         agA.close()
                     }
                     0
@@ -764,6 +848,16 @@ fun main(args: Array<String>) {
             }).map { it.get() }
             pool.shutdown()
             println("# games=$nGames  A wins=$wins (%.1f%%)".format(100.0 * wins / nGames))
+            if (evacFiredTotal.get() > 0L || evacConsideredTotal.get() > 0L ||
+                rsFiredTotal.get() > 0L) {
+                println(("# DECODE FIRING COUNTS -- evac: considered=%d fired=%d (%.2f%%);  " +
+                        "reinforceSize: fired=%d of which late/recapture=%d (%.1f%%)").format(
+                    evacConsideredTotal.get(), evacFiredTotal.get(),
+                    if (evacConsideredTotal.get() == 0L) 0.0
+                    else 100.0 * evacFiredTotal.get() / evacConsideredTotal.get(),
+                    rsFiredTotal.get(), rsLateTotal.get(),
+                    if (rsFiredTotal.get() == 0L) 0.0 else 100.0 * rsLateTotal.get() / rsFiredTotal.get()))
+            }
             ticks.sort()
             fun q(f: Double) = if (ticks.isEmpty()) 0 else ticks[((ticks.size - 1) * f).toInt()]
             println(("# game length: mean=%.0f  p10=%d p50=%d p90=%d max=%d   " +

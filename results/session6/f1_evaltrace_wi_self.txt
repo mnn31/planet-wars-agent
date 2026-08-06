@@ -1,0 +1,35 @@
+# RunExp mode=evaltrace conc=5 seed=880110 cores=11
+# evaltrace: A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true] vs self, 15 pairs, trace=plan
+# games=30  A wins=16 (53.3%)
+# game length: mean=769  p10=417 p50=749 p90=1090 max=1958   reached the clock (no elimination) = 0/30 = 0.0%
+#   games that ever reach ticksRemaining <=  200 :   1/ 30 =   3.3%
+#   games that ever reach ticksRemaining <=  300 :   1/ 30 =   3.3%
+#   games that ever reach ticksRemaining <=  400 :   1/ 30 =   3.3%
+#   games that ever reach ticksRemaining <=  600 :   2/ 30 =   6.7%
+#   games that ever reach ticksRemaining <=  800 :   3/ 30 =  10.0%
+#   games that ever reach ticksRemaining <= 1200 :  11/ 30 =  36.7%
+# close games (final ship margin < 5%): 0/30, we won 0 of them (0.0%)
+--- ValueTrace[aggregate]  moves=23077 rollouts=23077 evalPoints=433425
+    elimination bonus fired: wins=3851 losses=638
+      fired in 19.45% of rollouts;  mean discount weight w at firing = 0.5520;  mean rollout tick = 99
+    COMMENSURABILITY -- rollout value with the elimination term REMOVED:
+      n=23077  mean=+376.0  mean |v|=386.5  MAX |v|=1723.6
+      non-eliminating rollouts only: n=18588  mean |v|=461.9  MAX |v|=1723.6
+    component            net value      share of |value| moved
+    our ships   up       +1828960.5    4.66%
+    our ships   down      -404404.7    1.03%
+    THEIR ships killed    +563838.0    1.44%
+    their ships grown    -1197740.4    3.05%
+    planets  gained     +14165284.2   36.09%
+    planets  lost        -3751944.5    9.56%
+    their planets taken +13134409.7   33.46%
+    their planets won    -4206508.1   10.72%
+    MATERIAL net  =      +790653.4   (10.18% of |value| moved)
+    CONQUEST net  =    +19341241.2   (89.82% of |value| moved)
+    TOTAL value   =    +20131894.6   (872.379 per rollout)
+    conquest share of NET value = 96.1%   material share = 3.9%
+    eval LEVEL: mean e = +934.9   mean |e| = 1331.4   max |e| = 5840.1
+    LAUNCH SLOTS (per evaluation point inside the traced rollouts):
+      our locked planets = 6.06 of 14.67 owned (41.3%);  theirs = 1.69 of 8.76 (19.3%)
+      mean remaining flight ticks held by us = 278.22;  points with NO free planet of ours = 5.62%
+# wall clock: 533.2s

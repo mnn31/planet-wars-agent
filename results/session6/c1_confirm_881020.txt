@@ -1,0 +1,6 @@
+# RunExp mode=h2h conc=5 seed=881020 cores=5
+    ... 25/50 pairs
+    ... 50/50 pairs
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true,fracSet=aware,atkMargin=2] vs B[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true]   68- 32- 0  WR= 68.0%  CI=[58.3%, 76.3%]  seat P1/P2=66%/70%  maxMs A/B=542/449  slow=36064/32578  exc=0/0
+# significant = true
+# wall clock: 1265.4s

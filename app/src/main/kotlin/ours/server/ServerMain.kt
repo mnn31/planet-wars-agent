@@ -24,7 +24,10 @@ import ours.RheaAgent
 private fun envLong(name: String, dflt: Long): Long = System.getenv(name)?.toLongOrNull() ?: dflt
 private fun envInt(name: String, dflt: Int): Int = System.getenv(name)?.toIntOrNull() ?: dflt
 
-private fun qualifierBudgetMs(): Long = envLong("AGENT_BUDGET_MS", 35L)
+// 30 rather than 35: session-6 measured the qualifier's very first game touching 40.11ms
+// against the 40ms admission timeout (cold JIT + 35ms budget); 30ms leaves real margin and
+// the qualifier is saturated at 100% either way.
+private fun qualifierBudgetMs(): Long = envLong("AGENT_BUDGET_MS", 30L)
 private fun leagueBudgetMs(): Long = envLong("AGENT_LEAGUE_BUDGET_MS", 150L)
 private fun rampAfterGames(): Int = envInt("AGENT_RAMP_AFTER_GAMES", 12)
 private fun qualMaxTicks(): Int = envInt("AGENT_QUAL_MAX_TICKS", 2000)

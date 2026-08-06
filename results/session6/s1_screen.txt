@@ -1,0 +1,3 @@
+# RunExp mode=sweep conc=6 seed=881010 cores=11
+# sweep vs base [fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true], 30 pairs (60 games) each
+[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true] vs base                       27- 33- 0  WR= 45.0%  CI=[33.1%, 57.5%]  seat P1/P2=53%/37%  maxMs A/B=287/288  slow=22865/23060  exc=0/0

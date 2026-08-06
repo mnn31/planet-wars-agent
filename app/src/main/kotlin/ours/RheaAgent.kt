@@ -361,6 +361,128 @@ class RheaAgent(
      * `false` (default) is bit-identical to every earlier configuration.
      */
     val reinforceGate: Boolean = false,
+    // ---- session 6: the two remaining Necrozma dossier leaks (NECROZMA.md 7.1(d), 7.3(4)) ----
+    /**
+     * Price of occupying a **launch slot**, charged inside the evaluation (and therefore inside
+     * the [evalSquash] tanh, so it is priced in the same units as everything else).
+     *
+     * The engine gives a planet **at most one transporter in flight** (`FastSim.applyAction`
+     * requires `tDest[src] == -1`) and a player **one action per tick**, so a launch commits two
+     * scarce resources: the ships, and the source planet's ability to act at all until the fleet
+     * lands. Section 16.6 measured us **slot-locked on 72.7% of ticks** — and `FastSim.evaluate`
+     * charges nothing whatsoever for it. A failed or low-value launch costs its ships *and* the
+     * slot for the whole flight; the objective only ever saw the ships.
+     *
+     * The term is `e -= slotW * (our locked planets - their locked planets)`, signed so that
+     * tying up our own transporters is a cost and tying up theirs is a benefit. Because the
+     * rollout scores **discounted deltas**, the flight *duration* is priced automatically and for
+     * free: launching charges `slotW` at the tick of launch (weight `w_launch`) and refunds it at
+     * the tick of arrival (weight `w_arrive < w_launch`), so a long flight is strictly more
+     * expensive than a short one without the term having to mention time at all.
+     *
+     * `0.0` (default) is bit-identical to every earlier configuration: the branch is not taken.
+     */
+    val slotW: Double = 0.0,
+    /**
+     * How [slotW] measures "slot occupied".
+     *
+     *  - `"count"` (default): one unit per locked planet, i.e. the flight duration is priced only
+     *    through the discount, as described above.
+     *  - `"time"`: `tRemain` units per locked planet, i.e. an explicit slot-time cost proportional
+     *    to the **remaining** flight ticks. This charges the whole expected lock-up at launch and
+     *    then refunds one unit per tick, which is a much sharper immediate penalty.
+     */
+    val slotMode: String = "count",
+    /**
+     * **Evacuation** as a decode option (NECROZMA.md 7.3(4); no field agent has it).
+     *
+     * When one of our planets is projected to fall before any help can arrive, the ships standing
+     * on it are not lost — they are *handed to the opponent*, because an ownership flip leaves the
+     * attacker holding the surplus (`|garrison - incoming|`). Evacuating the garrison to the best
+     * reachable planet of ours that is **not** itself doomed converts ships that would be captured
+     * into ships that survive, and it costs the opponent the surplus they were counting on.
+     *
+     * This uses exactly the [projectDefence] machinery: [Worker.firstLossStep] over the fleets
+     * already in the air, so there is no opponent model and nothing is predicted.
+     *
+     * It is an **addition to the action alphabet**, not a veto — the section 27.4 lesson. It never
+     * removes an option the search could otherwise evaluate, except the redundant one where the
+     * "reinforce" symbol falls through to an attack that target ranks 0..3 already reach.
+     *
+     * `false` (default) is bit-identical to every earlier configuration.
+     */
+    val evac: Boolean = false,
+    /**
+     * Where the evacuation option lives in the gene alphabet.
+     *
+     *  - `"fallback"` (default when [evac] is on): the existing "reinforce" symbol tries
+     *    [Worker.reinforceTarget] first and evacuation only if that finds nothing. The alphabet
+     *    size is unchanged, so every other gene value keeps its exact meaning — which is what the
+     *    `srcMode = union` disaster (NECROZMA.md 7.3(5), −31 points) says to protect.
+     *  - `"symbol"`: evacuation gets its own target symbol appended **after** the reinforce
+     *    symbol. Ranks 0..3 and the reinforce symbol keep their indices, but every symbol is now
+     *    drawn 1/6 of the time instead of 1/5.
+     */
+    val evacMode: String = "fallback",
+    /**
+     * **Exact sizing for the reinforce decode, with no veto** — the estimator half of defect (b)
+     * (NECROZMA.md 7.1(b)) separated from the gate half that section 27.4 measured at −18 points.
+     *
+     * [reinforceGate] conflated two independent changes and only the harmful one was ever tested
+     * in isolation. It (i) *refused* to launch when the fleet cannot land before the planet falls,
+     * and (ii) *sized* the fleet at the exact projected deficit. Section 27.4's mechanism for why
+     * (i) hurts — a "late" reinforcement lands on a freshly-captured, thinly-held planet and is
+     * often a cheap recapture — is an argument against the veto and says nothing at all about the
+     * sizing. The notebook's own general lesson is the same: **port estimators, not gates.**
+     *
+     * This is the estimator alone. Every planet the untimed version would consider is still
+     * considered — nothing is vetoed — but the number of ships is computed from the projection:
+     *
+     *  - if we land at or before the projected fall, the requirement is the exact deficit at the
+     *    step the planet is actually projected to fall (`projOther - projShips`), rather than
+     *    `sum of every enemy fleet ever inbound` minus a garrison grown for *our* flight time;
+     *  - if we land after it has already flipped, the requirement is the **post-capture surplus we
+     *    have to beat at our own arrival step** (`projShips + projOther`), i.e. the launch is
+     *    correctly priced as the recapture it actually is instead of as a defence that cannot
+     *    happen.
+     *
+     * `false` (default) is bit-identical to every earlier configuration.
+     */
+    val reinforceSize: Boolean = false,
+    // ---- session 6: anytime-clock robustness (safety, not strength) ----
+    /**
+     * Make the per-move deadline **self-correcting and hard-capped**, so the agent spends whatever
+     * wall clock it actually gets instead of whatever it was told it would get.
+     *
+     * Two independent problems, both flagged by section 27.11 and neither previously addressed:
+     *
+     *  1. **The soft deadline is only checked between rollouts.** A projection-bearing rollout is
+     *     coarser than the one this granularity was chosen for, and the champion's worst warm move
+     *     at 30 planets measured **136.95 ms against a 127.5 ms internal deadline** — a 7.4%
+     *     overshoot. With `anytime` on, the clock is additionally checked at every evaluation
+     *     point inside a rollout (about 21 checks per rollout, ~1% of a rollout's cost) against a
+     *     **hard** ceiling of `anytimeCapFraction x budgetMs`; a rollout that crosses it is
+     *     abandoned and scored `-inf` so it can never be adopted, and the search then exits on its
+     *     own because the soft deadline is necessarily already past.
+     *  2. **The budget is assumed, not measured.** Every overshoot is fed into an EWMA and
+     *     subtracted from the next move's span, so a host that is slower than the constants
+     *     assumed pulls the deadline in automatically rather than timing out repeatedly. The span
+     *     is floored at a quarter of its nominal value so a single pathological move cannot
+     *     collapse the search.
+     *
+     * The first scored rollout of a move is never abandoned, so a move always has a scored
+     * incumbent to play. `fixedRollouts > 0` ignores the clock entirely, so this parameter is
+     * **inert in every experiment in this notebook** and cannot affect any win rate recorded here.
+     *
+     * `false` (default) is bit-identical to every earlier configuration.
+     */
+    val anytime: Boolean = false,
+    /**
+     * Hard ceiling for [anytime], as a fraction of the per-move budget. The soft deadline is
+     * `safetyFraction` (0.85) of the budget; this is the wall a rollout is killed at. `0.95`
+     * leaves the last 5% of the budget for the return trip through the serving path.
+     */
+    val anytimeCapFraction: Double = 0.95,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -616,8 +738,14 @@ class RheaAgent(
     private val wait = srcRanks
     private val srcValues = srcRanks + 1
 
-    /** target gene alphabet: the real ranks plus, optionally, one "reinforce" symbol */
-    private val tgtValues = tgtRanks + if (reinforce) 1 else 0
+    /** true when evacuation has its own gene symbol rather than riding on the reinforce one */
+    private val evacSymbolOn = evac && evacMode.lowercase() == "symbol"
+
+    /** target gene alphabet: the real ranks plus, optionally, "reinforce" and "evacuate" symbols */
+    private val tgtValues = tgtRanks + (if (reinforce) 1 else 0) + (if (evacSymbolOn) 1 else 0)
+
+    /** the target-gene value that means "evacuate", or -1 when evacuation has no symbol */
+    private val evacSym = if (evacSymbolOn) tgtRanks + (if (reinforce) 1 else 0) else -1
     private val myTailDefends = myTail.lowercase() == "defend"
     private val targetAware = fracSet.lowercase() == "aware"
 
@@ -728,8 +856,62 @@ class RheaAgent(
     /** `S x tanh(e / S)`, or the identity when [evalSquash] is off. */
     private fun sq(e: Double): Double =
         if (!squashOn) e else evalSquash * kotlin.math.tanh(e / evalSquash)
+
+    // ---- session 6: launch-slot pricing ----
+    private val slotOn = slotW != 0.0
+    private val slotByTime = slotMode.lowercase() == "time"
+
+    /**
+     * Signed launch-slot occupancy from our point of view: our locked planets minus theirs, in
+     * whichever unit [slotMode] selects. Only called when [slotW] is non-zero.
+     */
+    private fun slotLoad(s: FastSim): Double {
+        var mine = 0.0
+        var theirs = 0.0
+        for (i in 0 until s.n) {
+            if (s.tDest[i] < 0) continue
+            val u = if (slotByTime) (s.tRemain[i] + 1).toDouble() else 1.0
+            if (s.tOwner[i] == me) mine += u else if (s.tOwner[i] == opp) theirs += u
+        }
+        return mine - theirs
+    }
+
+    /**
+     * The rollout's evaluation point: `evaluate`, minus the launch-slot price, through the squash.
+     *
+     * With [slotW] `= 0.0` (the default) this is literally `sq(s.evaluate(...))`, i.e. the branch
+     * is not taken and every earlier configuration is bit-identical.
+     */
+    private fun evalPos(s: FastSim): Double {
+        val e = s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)
+        return if (!slotOn) sq(e) else sq(e - slotW * slotLoad(s))
+    }
     private var deadlineNanos = 0L
     private var movesThisGame = 0
+
+    // ---- session 6: anytime clock ----
+    private val anytimeOn = anytime && fixedRollouts <= 0
+    /** hard ceiling for the current move; a rollout that crosses it is abandoned ([anytime]) */
+    private var hardDeadlineNanos = Long.MAX_VALUE
+    /** EWMA of how far past the soft deadline the last few moves actually ran */
+    @Volatile
+    private var overshootNanos = 0L
+
+    /** observed overshoot EWMA in milliseconds; instrumentation for the session test */
+    fun currentOvershootMs(): Double = overshootNanos / 1e6
+
+    // ---- session 6: "does the new code path ever actually fire?" counters ----
+    // Single-threaded instrumentation, read after a run. A null result from a decode option that
+    // never fires is not a measurement of the option, and section 27.9's lesson is that a clean
+    // result you did not verify is the one to distrust. Never read in a match.
+    var evacFired = 0L
+        private set
+    var evacConsidered = 0L
+        private set
+    var reinforceSizeFired = 0L
+        private set
+    var reinforceSizeLate = 0L
+        private set
 
     /** rollouts performed on the most recent move, and the wall clock used */
     var lastRollouts = 0
@@ -773,8 +955,14 @@ class RheaAgent(
         val t0 = System.nanoTime()
         val frac = if (movesThisGame == 0) safetyFraction * firstMoveFraction else safetyFraction
         movesThisGame++
-        val span = (budgetMs * 1_000_000L * frac).toLong()
+        val nominalSpan = (budgetMs * 1_000_000L * frac).toLong()
+        // anytime: pull the deadline in by what the last few moves actually overran, floored at a
+        // quarter of nominal so one pathological move cannot collapse the search
+        val span = if (!anytimeOn) nominalSpan
+        else (nominalSpan - overshootNanos).coerceAtLeast(nominalSpan / 4)
         deadlineNanos = t0 + span
+        hardDeadlineNanos = if (!anytimeOn) Long.MAX_VALUE
+        else t0 + (budgetMs * 1_000_000L * anytimeCapFraction).toLong()
 
         // a planet is worth the ships it will still make before the clock runs out,
         // measured from the end of the rollout; this decays to zero in the endgame
@@ -836,6 +1024,12 @@ class RheaAgent(
 
         lastRollouts = workers.sumOf { it.rollouts }
         lastNanos = System.nanoTime() - t0
+        if (anytimeOn) {
+            val over = (lastNanos - span).coerceAtLeast(0L)
+            // EWMA with alpha = 1/4: fast enough to react inside one game, slow enough that a
+            // single GC pause does not permanently cost us three quarters of the budget
+            overshootNanos = (overshootNanos * 3 + over) / 4
+        }
 
         // forensics only: re-run the committed plan once with the value decomposition on.
         // rollout() restores from `root` on entry and getAction restores again below, so this
@@ -1073,6 +1267,12 @@ class RheaAgent(
         var sinceImprove = 0
 
         /**
+         * [anytime] only: false while the move's first genome is being scored, so a move always
+         * ends with at least one validly scored incumbent to play.
+         */
+        var canAbort = false
+
+        /**
          * Prepare this worker for one move: reload the state, apply the shift buffer to the
          * incumbent genome, and score it. Leaves the worker ready for [searchUntil].
          */
@@ -1090,7 +1290,9 @@ class RheaAgent(
                 for (g in 0 until horizon) randomiseGene(genome, g)
                 haveGenome = true
             }
+            canAbort = false
             bestScore = evalGenome(s, rt, genome)
+            canAbort = anytimeOn
             rollouts = 1
             sinceImprove = 0
         }
@@ -1243,7 +1445,14 @@ class RheaAgent(
             if (nSrc == 0) return false
             val src = srcIdx[if (srcRank < nSrc) srcRank else nSrc - 1]
             val tRank = g[b + 1]
-            if (reinforce && tRank == tgtRanks && reinforceTarget(s, who, src)) return true
+            if (evacSymbolOn && tRank == evacSym) {
+                if (evacuate(s, who, src)) return true
+                // no doomed source to empty: fall through to a normal attack rather than waste
+                // the gene, exactly as the reinforce symbol already does when nothing is threatened
+            } else if (reinforce && tRank == tgtRanks) {
+                if (reinforceTarget(s, who, src)) return true
+                if (evac && !evacSymbolOn && evacuate(s, who, src)) return true
+            }
             val nTgt = selectTargets(s, who, src)
             if (nTgt == 0) return false
             val slot = if (tRank < nTgt) tRank else nTgt - 1
@@ -1300,6 +1509,7 @@ class RheaAgent(
         fun reinforceTarget(s: FastSim, who: Int, src: Int): Boolean {
             val n = s.n
             if (reinforceGate) return reinforceTargetGated(s, who, src)
+            if (reinforceSize) return reinforceTargetSized(s, who, src)
             val other = 3 - who
             var anyThreat = false
             java.util.Arrays.fill(incoming, 0.0)
@@ -1377,6 +1587,110 @@ class RheaAgent(
             decSrc = src
             decDst = best
             decNum = num
+            return true
+        }
+
+        /**
+         * [reinforceTarget] with the requirement computed from the arrival-time projection and
+         * **nothing vetoed** — see [reinforceSize] for why the veto and the estimator are two
+         * different changes and only the veto was ever measured.
+         *
+         * Selection value is unchanged in spirit from the gated version (growth per unit of
+         * requirement) so that the two cells differ only in what section 27.4 says they should.
+         */
+        fun reinforceTargetSized(s: FastSim, who: Int, src: Int): Boolean {
+            val n = s.n
+            buildEvents(s)
+            val base = src * n
+            var best = -1
+            var bestNeed = 0.0
+            var bestValue = -1.0
+            var bestLate = false
+            var lateHere: Boolean
+            for (j in 0 until n) {
+                lateHere = false
+                if (j == src || s.owner[j] != who) continue
+                if (!s.landsInTime(src, j)) continue
+                if (evHead[j] < 0) continue                     // nothing is inbound: not threatened
+                val loss = firstLossStep(s, who, j, LOSS_SCAN_LIMIT)
+                if (loss < 0) continue                          // not projected to fall at all
+                val ourStep = s.arriveTicks[base + j] + 1
+                val need: Double
+                if (ourStep <= loss) {
+                    // we are there in time: the requirement is the deficit at the step it falls
+                    project(s, j, loss, who)
+                    need = projOther - projShips
+                } else {
+                    // it has already flipped by the time we land: this is a RECAPTURE, and the
+                    // thing to beat is the surplus standing on it at OUR arrival step
+                    project(s, j, ourStep, who)
+                    if (projOwner == who) continue              // something else saved it first
+                    need = projShips + projOther
+                    lateHere = true
+                }
+                if (need <= 0.0) continue
+                val value = s.growth[j] * 1000.0 / (need + 1.0)
+                if (value > bestValue) { bestValue = value; bestNeed = need; best = j; bestLate = lateHere }
+            }
+            if (best < 0) return false
+            reinforceSizeFired++
+            if (bestLate) reinforceSizeLate++
+            val avail = s.ships[src]
+            var num = bestNeed + 1.0 + defMarginEff
+            if (num > avail) num = avail
+            if (num <= 0.0) return false
+            decSrc = src
+            decDst = best
+            decNum = num
+            return true
+        }
+
+        /**
+         * **Evacuation** (NECROZMA.md 7.3(4)): [src] is projected to fall under fleets already in
+         * the air, so its garrison is not merely at risk — on the flip it becomes the *attacker's*
+         * garrison, because the engine leaves the surplus `|garrison - incoming|` in the winner's
+         * hands. Launching those ships to a planet of ours that is **not** itself projected to
+         * fall converts ships that would be captured into ships that survive, and simultaneously
+         * denies the opponent the cushion they were about to inherit.
+         *
+         * Conditions, all read straight out of the state with no opponent model:
+         *  - `src` must be projected to change hands at some step `doom` ([firstLossStep]);
+         *  - the destination must be reachable and land **strictly before** `doom`, or the ships
+         *    are simply captured in transit's stead — a fleet still in the air when the source
+         *    flips is fine, but one aimed at a planet we no longer hold is not, so the
+         *    destination is additionally required to be safe over the whole visible horizon;
+         *  - the whole garrison goes: the planet is falling regardless, and a partial evacuation
+         *    leaves ships behind for the attacker.
+         *
+         * Ties are broken towards the destination that is worth most to hold, then the nearest.
+         */
+        fun evacuate(s: FastSim, who: Int, src: Int): Boolean {
+            if (!evac) return false
+            evacConsidered++
+            val avail = s.ships[src]
+            if (avail <= 1.0) return false
+            buildEvents(s)
+            if (evHead[src] < 0) return false
+            val doom = firstLossStep(s, who, src, LOSS_SCAN_LIMIT)
+            if (doom < 0) return false
+            val n = s.n
+            val base = src * n
+            var best = -1
+            var bestScore = -1.0
+            for (j in 0 until n) {
+                if (j == src || s.owner[j] != who) continue
+                if (!s.landsInTime(src, j)) continue
+                val arrive = s.arriveTicks[base + j] + 1
+                if (arrive >= doom) continue                                  // must beat the fall
+                if (firstLossStep(s, who, j, LOSS_SCAN_LIMIT) >= 0) continue  // destination must hold
+                val score = (s.growth[j] * 1000.0 + 1.0) / (arrive + 8.0)
+                if (score > bestScore) { bestScore = score; best = j }
+            }
+            if (best < 0) return false
+            evacFired++
+            decSrc = src
+            decDst = best
+            decNum = avail
             return true
         }
 
@@ -1733,7 +2047,7 @@ class RheaAgent(
             // to maxTicks and is scored on the actual win condition (see [trueTerminalTicks]).
             val tp = terminalPlayout
             val proxy = tp == 0
-            var prev = if (proxy) sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)) else 0.0
+            var prev = if (proxy) evalPos(s) else 0.0
             val eStart = prev
             val terrStart = if (proxy && termTerrOn) s.evaluateTerritory(me, gwEff, pwEff) else 0.0
             if (tr != null) { s.evaluateParts(me, gwEff, pwEff, transitWeight, tr.prevParts); tr.rollouts++ }
@@ -1764,11 +2078,15 @@ class RheaAgent(
                 s.stepAs(me, mySrc, myDst, myNum, os, od, on)
                 t++
                 if (proxy && (t % evalPeriod == 0 || t == total)) {
-                    val e = sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight))
+                    val e = evalPos(s)
                     value += w * (e - prev)
                     prev = e
                     if (tr != null) tr.observe(s, me, gwEff, pwEff, transitWeight, w)
                     w *= discount
+                    // anytime: the soft deadline is only tested between rollouts, which is too
+                    // coarse once a rollout carries a projection. This is the hard wall; a
+                    // rollout that crosses it is abandoned and can never be adopted.
+                    if (canAbort && System.nanoTime() > hardDeadlineNanos) return -Double.MAX_VALUE
                 }
                 if (s.isTerminal()) {
                     var hasMe = false
@@ -1803,7 +2121,7 @@ class RheaAgent(
             }
             // Undiscounted terminal terms. Both default to 0.0, i.e. absent.
             if (termEvalOn) {
-                value += termEvalW * (sq(s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)) - eStart)
+                value += termEvalW * (evalPos(s) - eStart)
             }
             if (termTerrOn) {
                 value += termTerrW * (s.evaluateTerritory(me, gwEff, pwEff) - terrStart)
@@ -1887,9 +2205,39 @@ class ValueTrace(val label: String = "") {
     var eAbsSum = 0.0
     var eAbsMax = 0.0
 
+    // ---- session 6: is the launch slot actually the scarce resource? ----
+    /** planets of ours locked by a transporter in flight, summed over evaluation points */
+    var myLockedSum = 0.0
+    /** the same for the opponent */
+    var oppLockedSum = 0.0
+    /** planets of ours that exist at all, summed over evaluation points (the denominator) */
+    var myPlanetSum = 0.0
+    var oppPlanetSum = 0.0
+    /** remaining flight ticks summed over our in-flight fleets, per evaluation point */
+    var myLockTicksSum = 0.0
+    /** evaluation points at which EVERY planet of ours was locked (no launch was possible) */
+    var myFullyLocked = 0L
+
     fun observe(s: FastSim, me: Int, gw: Double, pw: Double, tw: Double, w: Double) {
         s.evaluateParts(me, gw, pw, tw, cur)
         evalPoints++
+        run {
+            val opp = 3 - me
+            var ml = 0; var ol = 0; var mp = 0; var op = 0; var mt = 0
+            for (i in 0 until s.n) {
+                if (s.owner[i] == me) mp++ else if (s.owner[i] == opp) op++
+                if (s.tDest[i] < 0) continue
+                if (s.tOwner[i] == me) { ml++; mt += s.tRemain[i] + 1 } else if (s.tOwner[i] == opp) ol++
+            }
+            myLockedSum += ml; oppLockedSum += ol
+            myPlanetSum += mp; oppPlanetSum += op
+            myLockTicksSum += mt
+            // a planet can only launch if WE own it and it has no transporter out; note that a
+            // locked planet may also have been captured, so this counts free owned planets
+            var free = 0
+            for (i in 0 until s.n) if (s.owner[i] == me && s.tDest[i] < 0) free++
+            if (free == 0) myFullyLocked++
+        }
         val e = cur[0] - cur[1] + cur[2] - cur[3]
         eSum += e; eAbsSum += kotlin.math.abs(e)
         if (kotlin.math.abs(e) > eAbsMax) eAbsMax = kotlin.math.abs(e)
@@ -1921,6 +2269,9 @@ class ValueTrace(val label: String = "") {
         totalValue += o.totalValue; absTotal += o.absTotal
         eSum += o.eSum; eAbsSum += o.eAbsSum
         if (o.eAbsMax > eAbsMax) eAbsMax = o.eAbsMax
+        myLockedSum += o.myLockedSum; oppLockedSum += o.oppLockedSum
+        myPlanetSum += o.myPlanetSum; oppPlanetSum += o.oppPlanetSum
+        myLockTicksSum += o.myLockTicksSum; myFullyLocked += o.myFullyLocked
     }
 
     val shipNet: Double get() = myShipsUp + myShipsDown + oppShipsUp + oppShipsDown
@@ -1970,6 +2321,14 @@ class ValueTrace(val label: String = "") {
             val ep = if (evalPoints == 0L) 1.0 else evalPoints.toDouble()
             appendLine("    eval LEVEL: mean e = %+.1f   mean |e| = %.1f   max |e| = %.1f".format(
                 eSum / ep, eAbsSum / ep, eAbsMax))
+            appendLine("    LAUNCH SLOTS (per evaluation point inside the traced rollouts):")
+            appendLine("      our locked planets = %.2f of %.2f owned (%.1f%%);  theirs = %.2f of %.2f (%.1f%%)".format(
+                myLockedSum / ep, myPlanetSum / ep,
+                if (myPlanetSum == 0.0) 0.0 else 100.0 * myLockedSum / myPlanetSum,
+                oppLockedSum / ep, oppPlanetSum / ep,
+                if (oppPlanetSum == 0.0) 0.0 else 100.0 * oppLockedSum / oppPlanetSum))
+            appendLine("      mean remaining flight ticks held by us = %.2f;  points with NO free planet of ours = %.2f%%".format(
+                myLockTicksSum / ep, 100.0 * myFullyLocked / ep))
         }
     }
 }

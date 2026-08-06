@@ -1,0 +1,4 @@
+# RunExp mode=vsx conc=5 seed=881001 cores=11
+A[fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,sizeFloor=true,discount=0.93,squash=1000,projectDef=true] vs Necro[fixed=1200]          21- 29- 0  WR= 42.0%  CI=[29.4%, 55.8%]  seat P1/P2=44%/40%  maxMs A/B=228/440  slow=13007/16187  exc=0/0
+# significant = false
+# wall clock: 652.5s
