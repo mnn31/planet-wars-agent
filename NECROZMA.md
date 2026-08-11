@@ -1155,3 +1155,59 @@ necrosnap/run.sh necrosnap/necro02.jar 4 660017 h2h 25 \
 Every match in §5 used `fixed=<N>` iteration budgets rather than wall-clock, and `conc <= 5`,
 because a higher-priority workstream shared this machine throughout. Load averages of 30-77 were
 observed during the runs; none of the reported numbers depend on wall-clock timing.
+
+---
+
+## 13. Field addendum: ISILab-agent (Roch-16), archived 2026-08-11
+
+First new entrant since 2026-06-28. Public fork of the official repo, so the full source was
+readable. Archived locally in case it is taken private:
+
+| Artifact | Path |
+|---|---|
+| Working clone | `../rival-archive/isilab-Roch-16` |
+| Full bundle (all refs, 250 commits) | `../rival-archive/isilab-Roch-16-full.bundle` |
+| Upstream | `https://github.com/Roch-16/planet-wars-rts` |
+
+**Identity.** GitHub `Roch-16`, display name "Choco", commits from `achocobarbel@gmail.com`,
+Windows dev box (`.bat` tooling), all comments in Spanish. Their other repos are Spanish-language
+undergraduate coursework (mobile dev, procedural generation, late 2025). No "ISILab" institution
+could be confirmed by search. Read: one student submitting under a lab banner, not a funded team.
+
+**Algorithm.** MCTS with UCT, progressive bias, and a dynamic exploration constant that shrinks
+with game progress and with the current lead. Tree skeleton credited in-source to
+`cucer-castellano/monte-carlo-tree-search`. 14 parameters tuned by irace (`maxExperiments = 500`).
+
+**Submission history.** Issues #129/#132/#133/#134 (May), then #177-#180 today - four duplicates of
+one entry, YAML format fumbled three times. The board carries `isilab-agent-c615ae7`
+(= `AgentV2_Competition`, 2026-05-14) at mu 21.926 over 4920 games, rank 30/49. Today's resubmission
+is commit `24952be`.
+
+**What changed between the ranked commit and today's (the entire diff):**
+
+```
+maxIterations  200 -> 120        # search cut ~40%
+timeBudgetMs    25 -> 15
++ cachedActions                  # memoise the rollout action list
+- return actions.shuffled()      # now returns unshuffled; the shuffled() call
++ actions.shuffled(); return actions   # is left as a dead statement
+```
+
+Both commits today are titled for timing ("Time Action Optimization", "Action Time and Win rate
+acceptable"). They resolved the 40 ms admission timeout by *searching less*. Section 6 of
+EXPERIMENTS.md resolved the same wall by detecting the regime and searching *more* once admitted
+(30 ms qualifier / 150 ms league).
+
+**Defects visible in source, against our own gated findings:**
+
+| Their code | Our result |
+|---|---|
+| `expectedDefense = target.nShips + growthRate * distance` - ignores fleets already in flight | `projectDefence` (exact in-flight arrival projection) gated |
+| `actions.shuffled().take(24)` when the action set is larger - the best move can vanish | we never truncate the action set randomly |
+| unbounded linear eval (`shipDiff + growth + transit + territory`) | `evalSquash = 1000` (tanh win-probability) gated |
+| `timeBudgetMs = 15`, hard `maxIterations = 120` ceiling | 150 ms league budget, no iteration cap |
+| opponent simulated as `Action.doNothing()` | **agrees with us** - `opp=none`; independent arrival at "arithmetic beats mind-games" |
+
+**Assessment.** The ranked version sits 17.4 mu below Wolfe's. The resubmission searches strictly
+less than the version that scored 21.9. No response is warranted unless it lands near 37; if it
+does, run it through the gauntlet directly rather than reasoning from source.
