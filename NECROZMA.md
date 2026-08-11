@@ -1211,3 +1211,56 @@ EXPERIMENTS.md resolved the same wall by detecting the regime and searching *mor
 **Assessment.** The ranked version sits 17.4 mu below Wolfe's. The resubmission searches strictly
 less than the version that scored 21.9. No response is warranted unless it lands near 37; if it
 does, run it through the gauntlet directly rather than reasoning from source.
+
+---
+
+## 14. Repository visibility census, 2026-08-11
+
+Every `repo_url` on the submissions ledger (180 issues, 24 distinct repos) checked for visibility.
+The finding: the serious entries are closed, the weak ones are open, and `anti-1` is unreadable.
+
+| Rank | Agent | Owner | Identity | Repo | Visible |
+|---|---|---|---|---|---|
+| 4 | anti-1 | daniel-geerdink | Daniel Geerdink, Pretoria ZA | `planet-wars-rts-research` | private |
+| 5 | anti-0 | daniel-geerdink | same | same | private |
+| 6 | teamtitansagentv3 | ammarlakho | Ammar Lakho + Abuzar Rasool (Aqarios), Frankfurt | `abuzar-rasool/planet-wars-rts` | private |
+| 7 | egocentric-gnn-master | josephsarafidis | - | `planet-wars-rts-submition` | **public** |
+| 9 | nanaboshi08281 | YuriCat | Katsuki Ohto, JP (also `TsuneMicroRTS`) | `PlanetWarsSubmission` | private |
+| 11 | gnn_cont999_128_top64 | Priwinn | - | `planet-wars-private` | private |
+| 12 | sebba14-v2 | Sebba14 | - (repo name implies AlphaZero) | `planet-wars-az-agent` | **public** |
+| 21,35,38,42 | galacticarmada etc. | nikivanstein | Niki van Stein, Leiden (LLaMEA) | `planet-wars-rts-python` | private |
+| 22 | planetwarriors-agent-v2-1 | melihuustun | - | `PWCompPlanetWarriorsV2` | **public** |
+| 23 | genetic_v1 | likang03 | - | `planet-wars-rts` | **public** |
+| 24,32,40 | adversarial-dba, greedy baselines | SimonLucas | organiser | `planet-wars-private-trials` | private |
+| 29,31 | planet-warriors-mcts-v2 | Swxzxey | - | `PWCompPlanetWarriorsMCTSV2` | **public** |
+| 30 | isilab-agent | Roch-16 | "Choco", ES-language student | `planet-wars-rts` | **public** |
+| 33-37,45,46 | gnn_d3wg/d5wg family | Priwinn | - | `Priwinn/planet-wars-rts` | **public** |
+| 41,43 | ease_agent_00x | wikkiw | TBU-AILab, Tomas Bata Univ., CZ | `TBU-AILab/ease_planetwars` | private |
+| 44 | intelligentagent | Enerian-LZT | - | `planet-wars-rts` | **public** |
+| 1,2,3 | ours | mnn31 | - | `mnn31/planet-wars-agent` | private (SimonLucas: read) |
+
+Two observations worth keeping:
+
+- **Priwinn split deliberately.** Their weak GNN agents (ranks 33-37) sit in a public repo; the
+  stronger `gnn_cont999_*` family (ranks 11,17,18,19) sits in one named `planet-wars-private`.
+  Somebody reached the same conclusion we did, mid-competition.
+- **Teamtitans left an ancestor exposed.** The ranked v3 is private, but `ammarlakho/planet-wars-rts`
+  is a public June-2025 fork - the 2025-era lineage of the defending champions.
+
+anti-1 cannot be read. Our model of it stays behavioural: it beats the field 80-97%, it now trails
+Wolfe's by 3.1 mu, and section 5 established that purpose-built counter-play does not transfer.
+
+**Archive.** `../rival-archive/` holds a working clone plus a self-contained `git bundle` for all
+eight readable rivals (434 MB total; the two GNN repos carry trained weights). A bundle restores
+offline with `git clone <file>.bundle <dir>`, so these survive any rival going private later.
+
+| Bundle | Covers |
+|---|---|
+| `josephsarafidis_planet-wars-rts-submition.bundle` | rank 7, 27, 28, 39 |
+| `Priwinn_planet-wars-rts.bundle` | ranks 33-37, 45, 46 (public GNN lineage) |
+| `Sebba14_planet-wars-az-agent.bundle` | ranks 12, 20 |
+| `Swxzxey_PWCompPlanetWarriorsMCTSV2.bundle` | ranks 29, 31 |
+| `melihuustun_PWCompPlanetWarriorsV2.bundle` | rank 22 |
+| `likang03_planet-wars-rts.bundle` | rank 23 |
+| `ammarlakho_planet-wars-rts.bundle` | teamtitans 2025 ancestor |
+| `isilab-Roch-16-full.bundle` | rank 30 (see section 13) |
