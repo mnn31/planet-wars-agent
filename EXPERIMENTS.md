@@ -4667,3 +4667,98 @@ spec, the firing-count report), `ours/server/ServerBench.kt` (an `anytime` flag 
 test), `ours/server/AnytimeServedAgent.kt` (new test fixture), `EXPERIMENTS.md`, `VERSIONS.md`.
 New: `expsnap/run6.sh`, `expsnap/exp15-18.jar`, `results/session6/` (every raw output and every
 driver script behind the tables above).
+
+---
+
+## 36. Wolfe's Incineroar against the readable field (session 7)
+
+Not a gate, not a tuning experiment: a **calibration measurement**. NECROZMA.md 14 established
+which rivals' repositories are public; this section plays the champion against all three of them
+that are ported into this repo, at matched search budgets, and records the result.
+
+### 36.1 Provenance check — our TeamTitans port is exact
+
+`ours/sparring/TitansHeuristicAgent.kt` was written from TeamTitans' public
+`StrategicHeuristicAgent.kt` in an earlier session. With the upstream repo now archived locally
+(`../rival-archive/ammarlakho_planet-wars-rts`, commit `638af6c`) the port was diffed against
+the original:
+
+```
+norm() { sed -e '1,/^class /d' -e 's/[[:space:]]\+/ /g' -e '/^ *$/d' "$1" | sed -e '/^ *\/\//d'; }
+diff <(norm <orig> | sed '/^fun main/,$d') <(norm app/src/main/kotlin/ours/sparring/TitansHeuristicAgent.kt)
+```
+
+Only differences: trailing whitespace on five lines, and the `getAgentType()` string. Every
+weight, threshold and branch is identical. **The "titans" cell in every gauntlet in this notebook
+has been the real agent all along**, not an approximation of it.
+
+### 36.2 Harness change
+
+`namedOpponent()` in `RunExp.kt` gained two entries so the other two ported rivals are reachable
+from the experiment driver (they previously existed only in `RunTournament.kt`'s roster):
+
+```
+sebba[:<sims>]     -> Sebba14ChampionAgent(fixedSims  = sims  ?: 1200)   # board rank 12, PUCT/UCT MCTS
+warrior[:<evals>]  -> PlanetWarriorV2Agent(fixedEvals = evals ?: 1200)   # board rank 22, RHEA family
+```
+
+Both take a **count-bounded** budget, not a clock, for the reason in section 0: a shared machine
+must not be able to skew a cross-agent comparison. 1200 on both sides matches our `fixed=1200`.
+
+### 36.3 Results
+
+Champion config throughout (VERSIONS.md `wolfes-incineroar`, commit `2fd1340`):
+
+```
+fixed=1200,horizon=42,reinforce=true,opp=none,warmup=true,firstMove=0.6,
+sizeFloor=true,discount=0.93,squash=1000,projectDef=true
+```
+
+```
+runExp forensics 100 "<champion>" /tmp/titans200.tsv titans           seed 811261
+runExp forensics  60 "<champion>" /tmp/rivals.tsv   sebba warrior     seed 811262
+```
+
+Both seeds virgin. Seats alternate within each mirrored pair.
+
+| Opponent | Board rank | Method | W-L | Win rate | Wilson 95% |
+|---|---|---|---|---|---|
+| TitansHeuristic | 6 (lineage) | greedy one-ply heuristic | **200-0** of 200 | 100.0% | [98.1%, 100%] |
+| PlanetWarriorV2[1200] | 22 | rolling-horizon evolutionary | **120-0** of 120 | 100.0% | [96.9%, 100%] |
+| Sebba14Champion[1200] | 12 | PUCT/UCT MCTS | **119-1** of 120 | 99.2% | [95.4%, 99.9%] |
+
+**439-1 over 440 games against three real competition entries.**
+
+A pilot at 15 pairs on seed 811260 gave TitansHeuristic 30-0 before the 100-pair run; both are
+reported so the sequence is on the record.
+
+### 36.4 The single loss, and what it is not
+
+The one dropped game, read straight out of the forensics TSV:
+
+```
+opp=Sebba14Champion[1200]  seat=P2  numPlanets=14  transporterSpeed=4.9970
+neutralRatio=0.3256  maxTicks=2000  ticks=454
+finalShipsA=0.0  finalShipsB=197.5  finalPlanetsA=0  finalPlanetsB=14
+```
+
+Not a narrow loss - a **total elimination at tick 454 of 2000**, on a 14-planet board with
+`transporterSpeed` 4.997 against a generator range of 2.0-5.0, i.e. the maximum-speed corner of
+the parameter space. High speed collapses effective distance, so an attack launched now lands
+almost immediately, which is the regime in which a 42-tick horizon is furthest from the game's
+actual reaction time.
+
+**This is one game out of 440 and is recorded as a lead, not a finding.** A single seed cannot
+separate "structural weakness at extreme transporter speed" from "unlucky draw"; section 30's
+methodology (stratify the forensics dump by `transporterSpeed`, then screen at n large enough to
+resolve a few points) is what would settle it. It has not been run. Nothing here has been changed
+in response to it.
+
+### 36.5 Scope
+
+Every agent in the table is *readable*. None of the five agents nearest us on the board -
+`anti-1`, `anti-0`, `teamtitansagentv3`, `nanaboshi*`, Priwinn's `gnn_cont999_*` - is public
+(NECROZMA.md 14), and none can be run here. In particular **TeamTitans v3 is not the agent in row
+one**: row one is the 2025-era `StrategicHeuristicAgent` ancestor from a public fork. 439-1
+bounds the readable field. It says nothing about the top of the leaderboard, which remains
+measured only by Simon's server.

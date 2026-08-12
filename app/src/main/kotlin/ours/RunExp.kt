@@ -18,6 +18,8 @@ import ours.sparring.AntiCatAgent
 import ours.sparring.GalacticArmadaAgent
 import ours.sparring.PassivePuncherAgent
 import ours.sparring.TitansHeuristicAgent
+import ours.sparring.planetwarriorv2.PlanetWarriorV2Agent
+import ours.sparring.sebba14.Sebba14ChampionAgent
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -394,13 +396,26 @@ fun antiCatFactory(spec: String): AgentFactory {
 /**
  * Resolve an opponent spec to (displayName, factory).
  *   titans | armada | puncher | greedy | careful
+ *   sebba[:<sims>] | warrior[:<evals>]   ported league rivals, count-bounded search
  *   anticat[:k=v,...]
  *   rhea:<rheaCfg>              e.g. rhea:fixed=2400,horizon=42,...
  */
 fun namedOpponent(spec: String): Pair<String, AgentFactory> {
     val head = spec.substringBefore(':').lowercase()
+    val arg = spec.substringAfter(':', "").toIntOrNull()
     return when (head) {
         "titans", "titansheuristic" -> "TitansHeuristic" to { TitansHeuristicAgent() as PlanetWarsAgent }
+        // Ported league rivals whose repos are public (NECROZMA.md 14). Both take a count-bounded
+        // search budget rather than a clock so a shared machine cannot skew the comparison; the
+        // default 1200 matches the fixed= budget these matches are run at on our side.
+        "sebba", "sebba14" -> {
+            val sims = arg ?: 1200
+            "Sebba14Champion[$sims]" to { Sebba14ChampionAgent(fixedSims = sims) as PlanetWarsAgent }
+        }
+        "warrior", "planetwarrior" -> {
+            val evals = arg ?: 1200
+            "PlanetWarriorV2[$evals]" to { PlanetWarriorV2Agent(fixedEvals = evals) as PlanetWarsAgent }
+        }
         "armada", "galacticarmada" -> "GalacticArmada" to { GalacticArmadaAgent() as PlanetWarsAgent }
         "puncher", "passivepuncher" -> "PassivePuncher" to { PassivePuncherAgent() as PlanetWarsAgent }
         "greedy", "greedyheuristic" -> "GreedyHeuristic" to { GreedyHeuristicAgent() as PlanetWarsAgent }
