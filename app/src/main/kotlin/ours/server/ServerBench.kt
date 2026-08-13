@@ -112,7 +112,12 @@ private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = fal
         val a = samples.toDoubleArray(); a.sort()
         val expectQual = params.maxTicks < 2000 || g <= 12
         val budgetInType = Regex("-(\\d+)ms").find(reported)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-        val expected = if (expectQual) 35L else 150L
+        // Read the expectation from the same source ServerMain serves from, rather than repeating
+        // the numbers here. Session 6 lowered the qualifier budget 35 -> 30 ms and this assertion
+        // was not updated with it, so the session test failed on a correct agent for two sessions
+        // (SUBMISSION.md's checklist requires it to print SESSION TEST PASSED, so a stale literal
+        // here blocks a release for no reason).
+        val expected = if (expectQual) qualifierBudgetMs() else leagueBudgetMs()
         val verdict = if (budgetInType == expected) "ok" else "MISMATCH(expected ${expected}ms)".also { ok = false }
         println(
             "game %2d  maxTicks=%4d  agentType='%s'  budget=%3dms  moveMs mean=%6.2f p95=%6.2f max=%6.2f  %s"
