@@ -4762,3 +4762,118 @@ Every agent in the table is *readable*. None of the five agents nearest us on th
 one**: row one is the 2025-era `StrategicHeuristicAgent` ancestor from a public fork. 439-1
 bounds the readable field. It says nothing about the top of the leaderboard, which remains
 measured only by Simon's server.
+
+---
+
+## 37. The 08-13 rating drop — what was ruled out, and one weak lead
+
+On 2026-08-13 12:31 `wolfes-incineroar` fell 39.815 -> 37.580 mu in one rebuild and lost the
+board lead to `masked-royal`. This section records the diagnosis. **Nothing was changed or
+submitted as a result of it.**
+
+### 37.1 Reconstructing the league schedule from public data
+
+`results/spring-2026/leaderboard.md` in the submissions repo is version-controlled and its
+`Matches` column is cumulative, so differencing consecutive commits recovers, per cycle, exactly
+which agents played and how many games each got. 30 snapshots were pulled. The drop cycle
+(05:48 -> 12:31) was 220 games / 440 slots, which the per-agent deltas account for exactly:
+
+| Agent | games | dMu | dMu/game | dSigma |
+|---|---|---|---|---|
+| incineroar (ours) | 60 | +0.819 | +0.0137 | **-0.003** |
+| isilab-agent-c615ae7 | 20 | +0.402 | **+0.0201** | +0.001 |
+| incineroar-z | 60 | +0.053 | +0.0009 | +0.028 |
+| masked-royal | 40 | 0.000 | 0.0000 | +0.023 |
+| litten | 40 | -0.065 | -0.0016 | +0.024 |
+| anti-0 | 20 | -0.083 | -0.0042 | +0.010 |
+| *(8 others)* | 20 each | ~0 | - | up |
+| **wolfes-incineroar** | **60** | **-2.235** | -0.0372 | **-0.090** |
+
+Two readings that do not depend on modelling:
+
+- **sigma falls only on informative (surprising) results.** Twelve of fourteen agents had sigma
+  rise (tau drift, expected outcomes). Only Wolfe's (-0.090) and Incineroar (-0.003) fell.
+- **Masked Royal and Incineroar-Z are excluded as the beneficiaries.** Both played and neither
+  gained mu, so the rating Wolfe's lost did not go to its siblings.
+
+Inverting the TrueSkill update equations (beta=25/6, tau=0.028, no draws) under the hypothesis
+that all 60 of Wolfe's games were against Incineroar best-fits **~26 losses of 60**; the sigma
+residual (0.61 modelled vs 0.649 observed) says the schedule was not purely that pairing, but the
+direction is not sensitive to the assumption. Wolfe's lost on the order of 40% of its games.
+
+### 37.2 Local baseline — the same pairing, on our machine
+
+```
+runExp h2h 60 "<wolfe>" "<incineroar>"   seed 813001, fixed=1200 both sides
+114-6 of 120   WR=95.0%   CI=[89.5%, 97.7%]   seat P1/P2 = 95%/95%
+```
+
+95% locally against ~57% in the league. The intervals are nowhere near each other, and the seat
+split is clean, so this is not a P1/P2 artefact.
+
+### 37.3 Timing: ruled out
+
+The served-agent bench on an idle machine, full serving path including transport:
+
+```
+qualifier (35ms budget)   mean  25.6  p95  26.4  max  31.5   vs 40ms admission cap
+league   (150ms budget)   mean 124.9  p95 128.4  max 130.3   vs 200ms cap
+```
+
+~70 ms of league headroom, and the agent self-limits between rollouts rather than overrunning.
+
+Decisively, `ServerMain.kt` was read out of all three *deployed* commits:
+
+| Deployed | qualifier | league | ramp |
+|---|---|---|---|
+| masked-royal `4ba9aab` | 35 ms | 150 ms | 12 |
+| incineroar-z `863250b` | 35 ms | 150 ms | 12 |
+| wolfes-incineroar `2fd1340` | 35 ms | 150 ms | 12 |
+
+**All three are identical.** The session-6 qualifier change (35 -> 30 ms) landed in `28dae43`,
+*after* the Wolfe's submission, and is not deployed. Host contention would have hit all three
+agents equally; only one fell. Timing does not explain it.
+
+### 37.4 The one real difference, and a weak lead
+
+Wolfe's differs from Masked Royal in exactly one feature: `projectDefence`. Since the single loss
+in section 36's 440-game run was on a `transporterSpeed=4.997` board, the hypothesis was that the
+exact arrival projection is a liability when fleets arrive almost immediately.
+
+```
+runExp forensics 100 "<wolfe>" /tmp/wolfe_vs_mr.tsv "rhea:<masked royal>"   seed 813100
+overall 121-79 of 200   WR=60.5%   CI=[53.6%, 67.0%]
+```
+
+| transporterSpeed | W-L | win rate | Wilson 95% |
+|---|---|---|---|
+| [2.00, 2.75) | 52-16 of 68 | **76.5%** | [65.1%, 85.0%] |
+| [2.75, 3.50) | 24-20 of 44 | 54.5% | [40.1%, 68.3%] |
+| [3.50, 4.25) | 20-26 of 46 | **43.5%** | [30.2%, 57.8%] |
+| [4.25, 5.01) | 25-17 of 42 | 59.5% | [44.5%, 73.0%] |
+
+There **is** a speed dependence: the slow and the 3.5-4.25 buckets have non-overlapping intervals,
+so Wolfe's margin over Masked Royal is real on slow maps and gone in mid-fast ones. But the
+pattern is **not monotonic** - the fastest bucket recovers to 59.5% - so "projectDefence fails at
+high speed" is *not* supported as stated. With 42-68 games a bucket these are noisy. **Recorded
+as a lead, not a finding.**
+
+Note also the headline: 60.5% [53.6%, 67.0%] over Masked Royal reproduces the original gate.
+Wolfe's is not broken relative to its predecessor on our machine.
+
+`neutralRatio` was 0.25-0.40 in all 200 games, so that column carries no stratifying power.
+
+### 37.5 Status
+
+Not explained. Timing excluded, siblings excluded, strategy contradicted by 95% and 60.5% local
+baselines. Remaining candidates are transient host contention during that one cycle, and ordinary
+variance amplified by Wolfe's large sigma. **One cycle is one data point**; the decision was to
+wait for the next rebuild rather than act or contact the organiser.
+
+### 37.6 Incidental bug fixed
+
+`ServerBench.session()` asserted a 35 ms qualifier budget as a literal while `ServerMain` now
+defaults to 30 ms, so the session test printed `SESSION TEST FAILED` on a correct agent. Since
+SUBMISSION.md's checklist requires `SESSION TEST PASSED`, this would have blocked a legitimate
+release. It now reads `qualifierBudgetMs()` / `leagueBudgetMs()` from `ServerMain` directly
+(commit `972a13c`).
