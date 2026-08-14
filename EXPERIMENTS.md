@@ -4877,3 +4877,55 @@ defaults to 30 ms, so the session test printed `SESSION TEST FAILED` on a correc
 SUBMISSION.md's checklist requires `SESSION TEST PASSED`, this would have blocked a legitimate
 release. It now reads `qualifierBudgetMs()` / `leagueBudgetMs()` from `ServerMain` directly
 (commit `972a13c`).
+
+### 37.7 Rollout-cost compensation — hypothesis raised and refuted
+
+Every gate in this notebook compared configurations at `fixed=` **equal rollout counts**, which is
+load-immune but silently gives the more expensive configuration compute it does not have under a
+wall clock. Section 0 requires cost-changing parameters to be tick-matched; that rule was applied
+to horizon and opponent models and **not** to `projectDefence`. Measured cost, `runExp bench` at
+`budget=150`, conc=1, idle machine, rollouts per move:
+
+| planets | Wolfe's | Masked Royal | Incineroar |
+|---|---|---|---|
+| 10 | 12050 | 11964 | 12733 (+5.7%) |
+| 20 | 5967 | 6784 (+13.7%) | 7913 (+32.6%) |
+| 30 | 3016 | 3511 (+16.4%) | 3774 (+25.1%) |
+
+So the hypothesis: Wolfe's won its gates on rollouts it never gets in a real game. Test — hand the
+opponent its measured cost advantage as extra rollouts and replay.
+
+```
+runExp h2h 100 "<wolfe>@1200" "<masked royal>@1364"    seed 814001
+125-75 of 200   WR=62.5%   CI=[55.6%, 68.9%]   seat 62%/63%
+runExp h2h  60 "<wolfe>@1200" "<incineroar>@1592"      seed 814002
+113- 7 of 120   WR=94.2%   CI=[88.4%, 97.1%]   seat 92%/97%
+```
+
+| pairing | equal rollouts | cost-compensated | delta |
+|---|---|---|---|
+| vs Masked Royal | 60.5% | **62.5%** | +2.0 |
+| vs Incineroar | 95.0% | **94.2%** | -0.8 |
+
+**Refuted.** Both deltas are inside noise. The quality gain from `projectDefence` comfortably
+outweighs the 13-33% rollout loss, and the gates were sound as run. The rollouts-per-move table is
+kept because the cost itself is real and previously unquantified, but it does not explain anything
+about the league.
+
+### 37.8 Closing the section — the inference that probably failed
+
+With timing, siblings, strategy and rollout cost all excluded, the weakest link is the one piece
+of this section that was never evidence: **section 37.1 established which agents played in a
+cycle, not which agents played each other.** The step from "Incineroar gained while Wolfe's lost"
+to "Wolfe's lost to Incineroar" was an assumption, and the TrueSkill inversion in 37.1 inherits
+it. Three independent local measurements (95.0%, 94.2%, and 62.5% against the sibling that was
+actually ahead on the board) all contradict that assumption.
+
+The most economical reading is therefore that the assumption is simply wrong: Wolfe's lost its
+games to some other distribution of opponents, or to ordinary variance amplified by the largest
+sigma on the board (0.718 at the time, against ~0.49 for a settled agent).
+
+**Status: closed with no action.** Nothing was submitted, nothing was changed, no organiser
+contact was made. Later cycles bear this out - the same pattern moved to Incineroar-Z
+(-1.12 on 08-13 18:21) and then Masked Royal (-1.20 on 08-14 00:52) while Wolfe's recovered
++0.40 and returned to rank 1. It is family-wide rating convergence, not a defect in any one agent.
