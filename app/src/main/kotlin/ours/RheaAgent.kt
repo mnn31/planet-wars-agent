@@ -240,6 +240,56 @@ class RheaAgent(
      */
     val evalSquash: Double = 0.0,
     /**
+     * Where the [evalSquash] non-linearity is applied. Section 35 lists this interaction as the
+     * one item of session 6's brief that was never reached.
+     *
+     *  - `"level"` (default, and what every shipped configuration uses) squashes each evaluation
+     *    *level* and discounts the differences of squashed levels:
+     *    `sum_k d^(k-1) (sq(e_k) - sq(e_(k-1)))`. Saturation is therefore per point in time: once
+     *    a rollout is far ahead at tick k, further gains *at that tick* are worth almost nothing,
+     *    but a later swing is scored on its own saturating curve.
+     *  - `"total"` discounts the raw deltas and squashes once at the end:
+     *    `sq(sum_k d^(k-1) (e_k - e_(k-1)))`. Saturation is over the *whole trajectory*, so the
+     *    objective says "a won rollout is a won rollout" rather than "a won tick is a won tick".
+     *
+     * The two agree when the squash is off, and `"level"` is bit-identical to every earlier
+     * configuration, so this parameter cannot change a shipped agent by accident.
+     */
+    val squashMode: String = "level",
+    /**
+     * Mutation-distribution policy for the (1+1) climber.
+     *
+     *  - `"uniform"` (default): resample a locus uniformly. Information-free, and what every
+     *    shipped configuration uses.
+     *  - `"nrpa"`: Nested Rollout Policy Adaptation (Rosin 2011; Cazenave's GNRPA). Keep a weight
+     *    per (locus, value), Gibbs-sample from those weights, and after every improvement push the
+     *    weights towards the values the new incumbent uses. The operator learns which source
+     *    ranks, target ranks and fleet fractions are worth trying *on this board*.
+     *
+     * [nrpaAlpha] `= 0` leaves the softmax uniform forever, i.e. degenerates to `"uniform"`.
+     */
+    val mutPolicy: String = "uniform",
+    val nrpaAlpha: Double = 1.0,
+    /**
+     * Acceptance rule for the climber, i.e. what happens to a candidate that scores WORSE than
+     * the incumbent.
+     *
+     *  - `"greedy"` (default): reject it. This is a zero-temperature hill climb, and the only
+     *    escape from a local optimum is [restartAfter], which throws the whole genome away.
+     *  - `"metropolis"`: accept it with probability `exp(-(best - candidate) / T)` - the
+     *    Metropolis-Hastings criterion. The genome is a vector of discrete spins (each locus takes
+     *    one of a few values) and the rollout value is its energy, so this is literally simulated
+     *    annealing on a Potts configuration, with the move's search budget as the anneal schedule.
+     *
+     * `T` falls geometrically from [annealT0] towards [annealT1] as the move's budget is consumed,
+     * both expressed as a fraction of the incumbent's absolute score so the schedule is scale-free
+     * across boards and evaluation settings. [annealT0] `= 0` disables it and is bit-identical to
+     * `"greedy"`.
+     */
+    val accept: String = "greedy",
+    val annealT0: Double = 0.0,
+    val annealT1: Double = 0.0,
+    /**
      * Extra, UNDISCOUNTED weight on `e(end of rollout) - e(start of rollout)`.
      *
      * The discounted-delta sum is algebraically a weighted average over the whole trajectory:
@@ -736,6 +786,10 @@ class RheaAgent(
 
     /** "wait" source rank: the extra value beyond the real ranks */
     private val wait = srcRanks
+    // ---- search-operator switches (section 38) ----
+    private val nrpaOn = mutPolicy.lowercase() == "nrpa" && nrpaAlpha != 0.0
+    private val annealOn = accept.lowercase() == "metropolis" && annealT0 > 0.0
+
     private val srcValues = srcRanks + 1
 
     /** true when evacuation has its own gene symbol rather than riding on the reinforce one */
@@ -743,6 +797,8 @@ class RheaAgent(
 
     /** target gene alphabet: the real ranks plus, optionally, "reinforce" and "evacuate" symbols */
     private val tgtValues = tgtRanks + (if (reinforce) 1 else 0) + (if (evacSymbolOn) 1 else 0)
+    /** widest locus alphabet, so the NRPA weight table can be a flat array */
+    private val maxLocusValues = maxOf(srcValues, tgtValues, FRACS.size)
 
     /** the target-gene value that means "evacuate", or -1 when evacuation has no symbol */
     private val evacSym = if (evacSymbolOn) tgtRanks + (if (reinforce) 1 else 0) else -1
@@ -853,9 +909,18 @@ class RheaAgent(
     private val termEvalOn = termEvalW != 0.0
     private val termTerrOn = termTerrW != 0.0
 
+    /** true when [squashMode] moves the non-linearity from each level to the rollout total. */
+    private val squashTotal = squashOn && squashMode.lowercase() == "total"
+
     /** `S x tanh(e / S)`, or the identity when [evalSquash] is off. */
     private fun sq(e: Double): Double =
         if (!squashOn) e else evalSquash * kotlin.math.tanh(e / evalSquash)
+
+    /**
+     * The squash as applied to an evaluation *level*. Identity in `squashMode = "total"`, where
+     * the levels stay linear and [sq] is applied once to the accumulated value instead.
+     */
+    private fun sqLevel(e: Double): Double = if (squashTotal) e else sq(e)
 
     // ---- session 6: launch-slot pricing ----
     private val slotOn = slotW != 0.0
@@ -884,7 +949,7 @@ class RheaAgent(
      */
     private fun evalPos(s: FastSim): Double {
         val e = s.evaluate(me, gwEff, pwEff, transitWeight, oppShipWeight)
-        return if (!slotOn) sq(e) else sq(e - slotW * slotLoad(s))
+        return if (!slotOn) sqLevel(e) else sqLevel(e - slotW * slotLoad(s))
     }
     private var deadlineNanos = 0L
     private var movesThisGame = 0
@@ -1076,6 +1141,9 @@ class RheaAgent(
 
         var genome = IntArray(genomeLen)
         var candidate = IntArray(genomeLen)
+
+        /** best-ever genome of the Metropolis walk; null unless [annealOn] */
+        val elite: IntArray? = if (annealOn) IntArray(genomeLen) else null
         var haveGenome = false
         var bestScore = -Double.MAX_VALUE
         var rollouts = 0
@@ -1282,6 +1350,13 @@ class RheaAgent(
             val rt = root!!
             s.save(rt)
 
+            // NRPA's policy is a statement about THIS board: which source ranks, target ranks and
+            // fractions pay off given the planets and fleets in front of us. Carrying the weights
+            // into the next move applies stale preferences to a state that has moved on, and lets
+            // them accumulate without bound over a 2000-tick game until the softmax is effectively
+            // deterministic and both mutation and restart stop exploring at all. Reset per move.
+            polW?.fill(0.0)
+
             // shift buffer: drop the gene we are about to play, append a fresh random one
             if (haveGenome) {
                 System.arraycopy(genome, GENE_SIZE, genome, 0, genomeLen - GENE_SIZE)
@@ -1306,6 +1381,13 @@ class RheaAgent(
             val rt = root!!
             var best = bestScore
             var evals = rollouts
+            // Simulated annealing keeps the best-ever genome separately: the Metropolis walk is
+            // allowed to wander downhill, but the move we actually play must never be worse than
+            // the best configuration the walk visited.
+            var eliteScore = bestScore
+            if (annealOn) System.arraycopy(genome, 0, elite!!, 0, genomeLen)
+            val start = System.nanoTime()
+            val span = (deadline - start).coerceAtLeast(1L)
             while (if (cap > 0) evals < cap else System.nanoTime() < deadline) {
                 if (sinceImprove >= restartAfter) {
                     for (g in 0 until horizon) randomiseGene(candidate, g)
@@ -1316,13 +1398,36 @@ class RheaAgent(
                 }
                 val sc = evalGenome(s, rt, candidate)
                 evals++
-                if (sc >= best) {
+                val accepted = if (sc >= best) {
+                    true
+                } else if (annealOn) {
+                    // Metropolis: P(accept) = exp(-dE / T), dE = best - sc > 0.
+                    // Progress through the move's budget drives a geometric cooling schedule; the
+                    // temperature is scaled by |best| so it is dimensionless across boards.
+                    val prog = if (cap > 0) evals.toDouble() / cap
+                               else ((System.nanoTime() - start).toDouble() / span).coerceIn(0.0, 1.0)
+                    val t = (annealT0 * Math.pow(annealT1 / annealT0, prog)) *
+                        (kotlin.math.abs(best) + 1.0)
+                    t > 0.0 && rng.nextDouble() < kotlin.math.exp(-(best - sc) / t)
+                } else {
+                    false
+                }
+                if (accepted) {
                     if (sc > best) sinceImprove = 0 else sinceImprove++
                     best = sc
                     val tmp = genome; genome = candidate; candidate = tmp
+                    if (annealOn && sc > eliteScore) {
+                        eliteScore = sc
+                        System.arraycopy(genome, 0, elite!!, 0, genomeLen)
+                    }
+                    if (nrpaOn) adaptPolicy(genome)
                 } else {
                     sinceImprove++
                 }
+            }
+            if (annealOn && eliteScore > best) {
+                System.arraycopy(elite!!, 0, genome, 0, genomeLen)
+                best = eliteScore
             }
             rollouts = evals
             bestScore = best
@@ -1417,11 +1522,68 @@ class RheaAgent(
             g[b + 2] = rng.nextInt(FRACS.size)
         }
 
+        fun locusValues(locus: Int): Int = when (locus % GENE_SIZE) {
+            0 -> srcValues
+            1 -> tgtValues
+            else -> FRACS.size
+        }
+
         fun randomiseLocus(g: IntArray, locus: Int) {
+            if (nrpaOn) { sampleLocus(g, locus); return }
             when (locus % GENE_SIZE) {
                 0 -> g[locus] = rng.nextInt(srcValues)
                 1 -> g[locus] = rng.nextInt(tgtValues)
                 else -> g[locus] = rng.nextInt(FRACS.size)
+            }
+        }
+
+        // ---- NRPA-style adaptive rollout policy (Rosin 2011; Cazenave's GNRPA) --------------
+        //
+        // The shipped mutation operator resamples a locus UNIFORMLY, which is the only
+        // information-free choice available. NRPA instead keeps a weight per (locus, value),
+        // samples from a Gibbs/softmax over those weights, and after each improvement pushes the
+        // weights towards the values the new best genome actually uses. Over a move's thousands of
+        // rollouts the operator therefore learns which source ranks, target ranks and fleet
+        // fractions are worth trying ON THIS BOARD, instead of rediscovering it by chance.
+        //
+        // This is a mutation-distribution change only: the (1+1) accept/reject rule, the shift
+        // buffer, the restart rule and the evaluation are all untouched, and with [nrpaAlpha] = 0
+        // the softmax stays uniform forever, so the operator degenerates to the shipped one.
+        private val polW: DoubleArray? =
+            if (nrpaOn) DoubleArray(genomeLen * maxLocusValues) else null
+        private val polP = DoubleArray(if (nrpaOn) maxLocusValues else 0)
+
+        /** Gibbs sample one locus from exp(w), writing the drawn value into [g]. */
+        fun sampleLocus(g: IntArray, locus: Int) {
+            val w = polW ?: return
+            val n = locusValues(locus)
+            val base = locus * maxLocusValues
+            var max = Double.NEGATIVE_INFINITY
+            for (v in 0 until n) if (w[base + v] > max) max = w[base + v]
+            var sum = 0.0
+            for (v in 0 until n) { val e = kotlin.math.exp(w[base + v] - max); polP[v] = e; sum += e }
+            var r = rng.nextDouble() * sum
+            for (v in 0 until n) { r -= polP[v]; if (r <= 0.0) { g[locus] = v; return } }
+            g[locus] = n - 1
+        }
+
+        /**
+         * The NRPA adaptation step, applied when a candidate becomes the new incumbent: raise the
+         * weight of every value the winner uses by [nrpaAlpha], and lower every value in that
+         * locus in proportion to how likely the current policy was to pick it. The net effect on
+         * each locus is zero-sum, so the weights cannot run away.
+         */
+        fun adaptPolicy(best: IntArray) {
+            val w = polW ?: return
+            for (locus in 0 until genomeLen) {
+                val n = locusValues(locus)
+                val base = locus * maxLocusValues
+                var max = Double.NEGATIVE_INFINITY
+                for (v in 0 until n) if (w[base + v] > max) max = w[base + v]
+                var sum = 0.0
+                for (v in 0 until n) { val e = kotlin.math.exp(w[base + v] - max); polP[v] = e; sum += e }
+                w[base + best[locus]] += nrpaAlpha
+                for (v in 0 until n) w[base + v] -= nrpaAlpha * (polP[v] / sum)
             }
         }
 
@@ -2115,7 +2277,8 @@ class RheaAgent(
                 // THE ACTUAL WIN CONDITION: sign of the garrison difference at maxTicks, with
                 // in-flight ships excluded because they are deleted when the clock stops. The
                 // elimination bonus above still applies and still dominates, as it should.
-                val v = value + sq(s.garrison(me) - s.garrison(opp))
+                val pos = value - elimContrib + sq(s.garrison(me) - s.garrison(opp))
+                val v = (if (squashTotal) sq(pos) else pos) + elimContrib
                 tr?.observeRollout(v, elimContrib)
                 return v
             }
@@ -2126,8 +2289,14 @@ class RheaAgent(
             if (termTerrOn) {
                 value += termTerrW * (s.evaluateTerritory(me, gwEff, pwEff) - terrStart)
             }
-            tr?.observeRollout(value, elimContrib)
-            return value
+            // squashMode = "total": the levels were left linear, so the non-linearity is applied
+            // here, once, to the whole discounted trajectory. The elimination contribution is
+            // held out of it and re-added afterwards: it is deliberately lexicographic (section
+            // 24 measured it inert above ~4000) and squashing it to +/-evalSquash would silently
+            // destroy that. "level" returns `value` unchanged, bit-for-bit.
+            val out = if (squashTotal) sq(value - elimContrib) + elimContrib else value
+            tr?.observeRollout(out, elimContrib)
+            return out
         }
     }
 }

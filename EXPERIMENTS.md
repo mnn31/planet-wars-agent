@@ -4929,3 +4929,119 @@ sigma on the board (0.718 at the time, against ~0.49 for a settled agent).
 contact was made. Later cycles bear this out - the same pattern moved to Incineroar-Z
 (-1.12 on 08-13 18:21) and then Masked Royal (-1.20 on 08-14 00:52) while Wolfe's recovered
 +0.40 and returned to rank 1. It is family-wide rating convergence, not a defect in any one agent.
+
+---
+
+## 38. Session 7 — eleven candidates against the champion, and a measured noise floor
+
+Brief: "use every trick under the sun to get a bot that beats Wolfe's a majority of the time",
+including algorithms outside the RHEA/MCTS families. Everything below is measured against
+`wolfes-incineroar` (commit `2fd1340`) at matched `fixed=` rollout budgets.
+
+**Result: no candidate beat the champion. Four are significantly worse, the rest are null.**
+
+### 38.1 The most useful number of the session: a self-match control
+
+A cell in 38.3's sweep was intended to be a variant and, through a no-op string substitution, ran
+**the champion against itself** - identical configuration, different RNG seed, so its true value is
+exactly 50%.
+
+| n | control reading | Wilson 95% |
+|---|---|---|
+| 60 games | **61.7%** | [49.0%, 72.9%] |
+| 100 games | 46.0% | [36.6%, 55.7%] |
+| 100 games | 53.0% | [43.3%, 62.5%] |
+
+**A null cell read +11.7 points at n=60.** Section 35.4 warned that two 100-game blocks can differ
+by 23 points; this is the same phenomenon measured directly against a known truth. The practical
+rule: **a 60-game screen cannot resolve anything under about +12, and every sweep from now on
+carries a self-match control cell.** Without it, the `evalPeriod=5` cell below (66.7%, flagged
+*SIG*) would have been promoted to a 400-game gate on the strength of being 5 points above nothing.
+
+### 38.2 New code, all default-off and shipped-inert
+
+| switch | default | what it does |
+|---|---|---|
+| `squashMode` | `"level"` | `"total"` moves the tanh from each evaluation level to the rollout total |
+| `mutPolicy` / `nrpaAlpha` | `"uniform"` / 1.0 | `"nrpa"` replaces uniform locus resampling with a learned Gibbs proposal (Rosin 2011; Cazenave GNRPA) |
+| `accept` / `annealT0` / `annealT1` | `"greedy"` / 0 / 0 | `"metropolis"` accepts a worse candidate with `exp(-dE/T)`, geometric cooling over the move's budget, `T` scaled by `|best|` |
+| `speedH` / `speedThresh` | 0 / 3.0 | `SpeedAdaptiveRheaAgent`: pick the horizon per game from `transporterSpeed` |
+
+`ours.*` diff tests pass at every default, i.e. the champion is bit-identical.
+
+Two implementation notes worth keeping. `squashMode="total"` holds the elimination contribution
+**out** of the squash and re-adds it, because it is deliberately lexicographic (section 26 measured
+it inert above ~4000) and squashing it to +/-`evalSquash` would silently destroy that. The
+annealing path keeps an **elite** genome: the Metropolis walk may wander downhill but the move
+actually played is never worse than the best configuration the walk visited.
+
+### 38.3 Results
+
+All cells vs the champion. Control readings quoted alongside their own batch.
+
+| Candidate | n | W-L | win rate | Wilson 95% | verdict |
+|---|---|---|---|---|---|
+| `sqMode=total` | 60 | 14-46 | **23.3%** | [14.4%, 35.4%] | **significantly worse** |
+| `macro=2` | 60 | 17-43 | **28.3%** | [18.5%, 40.8%] | **significantly worse** |
+| `src=6,tgt=6` | 60 | 22-38 | 36.7% | [25.6%, 49.3%] | **significantly worse** |
+| `src=8,tgt=8` | 60 | 25-35 | 41.7% | [30.1%, 54.3%] | negative |
+| `horizon=28` | 120 | 53-67 | 44.2% | [35.6%, 53.1%] | null/negative |
+| `tail=240` | 60 | 27-33 | 45.0% | [33.1%, 57.5%] | negative |
+| speed-adaptive h60/h42 | 200 | 96-104 | 48.0% | [41.2%, 54.9%] | **null** |
+| `accept=metropolis` T0=0.05 | 100 | 48-52 | 48.0% | [38.5%, 57.7%] | **null** (control 46.0%) |
+| `accept=metropolis` T0=0.01 | 100 | 47-53 | 47.0% | [37.5%, 56.7%] | **null** (control 46.0%) |
+| `horizon=60` | 120 | 59-61 | 49.2% | [40.4%, 58.0%] | null overall - see 38.4 |
+| `horizon=56` | 60 | 33-27 | 55.0% | [42.5%, 66.9%] | below the 61.7% control |
+| `pmut=0.25` | 60 | 33-27 | 55.0% | [42.5%, 66.9%] | below the 61.7% control |
+| `evalPeriod=5` | 60 | 40-20 | 66.7% *SIG* | [54.1%, 77.3%] | +5.0 over a null control |
+| `mutPolicy=nrpa` a=1.0 | 100 | 18-82 | **18.0%** | [11.7%, 26.7%] | **significantly worse** |
+| `mutPolicy=nrpa` a=0.1 | 100 | 46-54 | 46.0% | [36.6%, 55.7%] | null (control 53.0%) |
+
+### 38.4 The one lead, raised and closed inside the session
+
+`horizon=60` is flat overall but its forensics dump stratifies monotonically by map speed:
+
+| transporterSpeed | horizon=60 win rate | Wilson 95% |
+|---|---|---|
+| [2.0, 3.0) | **61.1%** | [44.9%, 75.2%] |
+| [3.0, 4.0) | 47.9% | [34.5%, 61.7%] |
+| [4.0, 5.01) | **38.9%** | [24.8%, 55.1%] |
+
+Mechanism predicted in advance: the horizon is a tick count, but a tick buys less strategic
+progress when fleets fly faster, so a fixed 42 covers ~2.5x as many arrivals at speed 5.0 as at
+2.0. `horizon=28` shows **no mirror-image effect** (50.0 / 38.6 / 44.1), which already undercut it.
+
+Rather than spend ~600 games resolving buckets whose intervals overlap, the shippable candidate was
+built (`SpeedAdaptiveRheaAgent`, horizon 60 below speed 3.0 and 42 above) and played directly:
+**48.0% over 200 games, [41.2%, 54.9%]**. Closed. Given 38.1, a 22-point gradient over buckets of
+36-48 games is inside what this harness produces from nothing.
+
+### 38.5 Why the two algorithm changes failed
+
+**Metropolis annealing is a clean null, and the regime explains it.** The genome is a vector of
+discrete spins and the rollout value is its energy, so the (1+1) climber is literally
+zero-temperature Potts sampling and annealing is the principled version of `restartAfter`. But the
+search runs **~60,000 rollouts per move over 126 loci**. At that sample-to-dimension ratio the
+existing restart already escapes what there is to escape; temperature buys nothing. Annealing pays
+when samples are scarce relative to ruggedness, and this is the opposite regime.
+
+**NRPA failed twice, the first time on a bug of mine.** `polW` persisted across moves, so a policy
+learned on move 1 steered mutation on move 50 of a changed board, and the weights accumulated
+unbounded over 2000 ticks until the softmax was effectively deterministic - at which point both
+mutation *and* `restartAfter` stop exploring and the search freezes. `polW?.fill(0.0)` in
+`beginMove` fixes it and moved a=0.1 from 12.0% to 46.0%. But the corrected result is a clean
+dose-response: **harm is monotone in the adaptation rate** (a=1.0 -> 18.0%, a=0.1 -> 46.0%,
+a=0 -> the shipped operator by construction). Concentrating the proposal distribution removes the
+diversity a (1+1) climber depends on. The uniform operator is not a placeholder; it is the right
+choice for this search.
+
+### 38.6 Status
+
+**No change to any deployed agent. Nothing submitted. Nothing contacted.** Wolfe's Incineroar
+remains the champion, now against eleven candidates including two search algorithms from outside
+the RHEA family. Section 35's finding that the champion sits at a measured optimum survives an
+attack from four directions it had not been attacked from (acceptance rule, proposal distribution,
+objective shape, map-adaptive depth).
+
+Banked for any future session: the **noise floor of 38.1**, and the rollouts-per-move cost table of
+37.7 (`projectDefence` costs 13-33% of search on 20-30 planet boards).

@@ -85,6 +85,15 @@ data class RheaCfg(
     // ---- section 24 evaluation terms ----
     val oppShipW: Double = 1.0,
     val squash: Double = 0.0,
+    val squashMode: String = "level",
+    val mutPolicy: String = "uniform",
+    val nrpaAlpha: Double = 1.0,
+    val accept: String = "greedy",
+    val annealT0: Double = 0.0,
+    val annealT1: Double = 0.0,
+    // ---- section 38: speed-adaptive horizon (ours/SpeedAdaptiveRheaAgent.kt) ----
+    val speedH: Int = 0,
+    val speedThresh: Double = 3.0,
     val termW: Double = 0.0,
     val termTerrW: Double = 0.0,
     val trueTerm: Int = 0,
@@ -125,7 +134,10 @@ data class RheaCfg(
         firstMoveFraction = firstMoveFraction, pop = pop,
         attackMargin = atkMargin, reinforceMargin = defMargin, targetInflight = targetInflight,
         sizeFloor = sizeFloor, fracSet = fracSet, inflightDedup = inflightDedup,
-        oppShipWeight = oppShipW, evalSquash = squash, termEvalW = termW, termTerrW = termTerrW,
+        oppShipWeight = oppShipW, evalSquash = squash, squashMode = squashMode,
+        mutPolicy = mutPolicy, nrpaAlpha = nrpaAlpha,
+        accept = accept, annealT0 = annealT0, annealT1 = annealT1,
+        termEvalW = termW, termTerrW = termTerrW,
         trueTerminalTicks = trueTerm, planetWDecayTicks = pwDecay,
         elimOn = elimOn, elimBonus = elimBonus, elimDiscount = elimDisc, elimSquashIn = elimSq,
         elimSpeedW = elimSpeedW,
@@ -137,6 +149,14 @@ data class RheaCfg(
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
     fun buildAgent(seed: Long?): PlanetWarsAgent {
+        // speedH > 0 selects the horizon per game from the map's transporter speed.
+        if (speedH > 0) {
+            return SpeedAdaptiveRheaAgent(
+                slow = copy(horizon = speedH, speedH = 0).build(seed),
+                fast = build(seed),
+                threshold = speedThresh,
+            )
+        }
         val r = build(seed)
         if (!adapt) return r
         return SessionAdaptiveAgent(
@@ -189,6 +209,14 @@ fun parseCfg(spec: String): RheaCfg {
             "dedup" -> c.copy(inflightDedup = v.toBoolean())
             "oppShipW" -> c.copy(oppShipW = v.toDouble())
             "squash" -> c.copy(squash = v.toDouble())
+            "sqMode" -> c.copy(squashMode = v)
+            "mutPolicy" -> c.copy(mutPolicy = v)
+            "nrpaAlpha" -> c.copy(nrpaAlpha = v.toDouble())
+            "accept" -> c.copy(accept = v)
+            "annealT0" -> c.copy(annealT0 = v.toDouble())
+            "annealT1" -> c.copy(annealT1 = v.toDouble())
+            "speedH" -> c.copy(speedH = v.toInt())
+            "speedThresh" -> c.copy(speedThresh = v.toDouble())
             "termW" -> c.copy(termW = v.toDouble())
             "termTerrW" -> c.copy(termTerrW = v.toDouble())
             "trueTerm" -> c.copy(trueTerm = v.toInt())
