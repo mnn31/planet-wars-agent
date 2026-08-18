@@ -15,6 +15,7 @@ import ours.harness.SessionRunner
 import ours.harness.Wilson
 import ours.harness.deriveSeed
 import ours.sparring.AntiCatAgent
+import ours.sparring.AntiReplicaAgent
 import ours.sparring.GalacticArmadaAgent
 import ours.sparring.PassivePuncherAgent
 import ours.sparring.TitansHeuristicAgent
@@ -37,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *   gauntlet <pairs> <cfg>                       Rhea(cfg) vs the four sparring partners
  *   h2h      <pairs> <cfgA> <cfgB>               head to head, mirrored pairs
  *   sweep    <pairs> <baseCfg> <cfg1> <cfg2> ... every cfgN played head to head vs baseCfg
+ *   xvsx     <pairs> <oppA> <oppB>               two NAMED opponents head to head, no Rhea seat
  *   qual     <pairs> <cfg>                       the 40ms/20-planet/1000-tick qualifier gate
  *   bench    <cfg>                               rollouts per move + cold-start timing
  *
@@ -121,6 +123,8 @@ data class RheaCfg(
     val adaptDef: Double = 2.0,
     val adaptReactive: Double = 0.20,
     val adaptVerbose: Boolean = false,
+    // ---- dusk-necrozma: source-side arrival projection ----
+    val projectSrc: Boolean = false,
 ) {
     /** The bare search agent. */
     fun build(seed: Long?): RheaAgent = RheaAgent(
@@ -145,6 +149,7 @@ data class RheaCfg(
         slotW = slotW, slotMode = slotMode, evac = evac, evacMode = evacMode,
         reinforceSize = reinforceSize,
         anytime = anytime, anytimeCapFraction = anytimeCap,
+        projectSource = projectSrc,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -227,6 +232,7 @@ fun parseCfg(spec: String): RheaCfg {
             "elimSq" -> c.copy(elimSq = v.toBoolean())
             "elimSpeedW" -> c.copy(elimSpeedW = v.toDouble())
             "projectDef" -> c.copy(projectDef = v.toBoolean())
+            "projectSrc" -> c.copy(projectSrc = v.toBoolean())
             "reinforceGate" -> c.copy(reinforceGate = v.toBoolean())
             "slotW" -> c.copy(slotW = v.toDouble())
             "slotMode" -> c.copy(slotMode = v)
@@ -425,6 +431,7 @@ fun antiCatFactory(spec: String): AgentFactory {
  * Resolve an opponent spec to (displayName, factory).
  *   titans | armada | puncher | greedy | careful
  *   sebba[:<sims>] | warrior[:<evals>]   ported league rivals, count-bounded search
+ *   anti[:<evals>]              reconstruction of the WCCI 2026 winner from its published slides
  *   anticat[:k=v,...]
  *   rhea:<rheaCfg>              e.g. rhea:fixed=2400,horizon=42,...
  */
@@ -443,6 +450,14 @@ fun namedOpponent(spec: String): Pair<String, AgentFactory> {
         "warrior", "planetwarrior" -> {
             val evals = arg ?: 1200
             "PlanetWarriorV2[$evals]" to { PlanetWarriorV2Agent(fixedEvals = evals) as PlanetWarsAgent }
+        }
+        // NOT a port - a reconstruction of anti-1 (Team Anti, WCCI 2026 winner) from the slide
+        // deck its authors published, since their repo is private. Same count-bounded-budget
+        // treatment as the two ports above, but its unit is a simulated tick, not a rollout;
+        // see the file header of ours/sparring/AntiReplicaAgent.kt before comparing budgets.
+        "anti", "antireplica" -> {
+            val evals = arg ?: 1200
+            "AntiReplica[$evals]" to { AntiReplicaAgent(fixedEvals = evals) as PlanetWarsAgent }
         }
         "armada", "galacticarmada" -> "GalacticArmada" to { GalacticArmadaAgent() as PlanetWarsAgent }
         "puncher", "passivepuncher" -> "PassivePuncher" to { PassivePuncherAgent() as PlanetWarsAgent }
@@ -699,6 +714,22 @@ fun main(args: Array<String>) {
             val sa = args[2]
             val (oname, of) = namedOpponent(args[3])
             val r = runMatch("A[$sa]", seededFactory(parseCfg(sa), "A$sa"), oname, of, pairs, seed, conc)
+            println(r.line())
+            println("# significant = ${significantlyBetter(r)}")
+        }
+
+        /*
+         * Two NAMED opponents head to head, with no Rhea on either side. Every other head-to-head
+         * mode pins at least one seat to a Rhea config, so calibrating a newly added sparring
+         * partner against the EXISTING field (is the new agent stronger than greedy? than titans?)
+         * was not expressible - and calibrating it through us conflates "the new agent is weak"
+         * with "we happen to beat it".
+         */
+        "xvsx" -> {
+            val pairs = args[1].toInt()
+            val (na, fa) = namedOpponent(args[2])
+            val (nb, fb) = namedOpponent(args[3])
+            val r = runMatch(na, fa, nb, fb, pairs, seed, conc)
             println(r.line())
             println("# significant = ${significantlyBetter(r)}")
         }

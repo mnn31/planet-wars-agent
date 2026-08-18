@@ -533,6 +533,54 @@ class RheaAgent(
      * leaves the last 5% of the budget for the return trip through the serving path.
      */
     val anytimeCapFraction: Double = 0.95,
+    // ---- dusk-necrozma: the source-side half of the section 27 projection ----
+    /**
+     * Rank the candidate **sources** by their *projected free* garrison instead of their raw
+     * current garrison. See [Worker.selectSources] and [Worker.projectedFree].
+     *
+     * **The defect.** [projectDefence] made target pricing exact: a target is projected forward to
+     * the step our fleet actually lands on, so late enemy fleets are ignored, our own in-flight
+     * fleets reduce the requirement, and the neutral surplus is visible. The symmetric half was
+     * never done. [Worker.selectSources] ranks every owned planet with a free transporter by
+     * `s.ships[i]` alone, with no reference to anything already in the air aimed at it. A planet
+     * holding 100 ships with 60 enemy ships two steps out is ranked identically to a safe planet
+     * holding 100, and above a safe planet holding 90 — even though 60 of those 100 ships are
+     * already spoken for by a fleet that is in the state and needs no opponent model to see.
+     *
+     * **What the projection is used for, and what it is deliberately NOT used for.** The ranking
+     * key alone changes. The number of ships a launch may actually commit stays `s.ships[src]`,
+     * which is *exact by construction*: [Worker.decodeGene] runs at the rollout step the action is
+     * applied on, so "the ships at the time it would launch" is literally the current garrison.
+     * There is therefore no sizing error to fix on the source side — only a **ranking** error, and
+     * `srcRanks` truncation turns a ranking error into a visibility error, which is the part that
+     * matters. This is worth stating loudly because the obvious framing of this change ("project
+     * the source to the time it would launch") is **vacuous**: the launch time is now.
+     *
+     * **The key.** `min(s.ships[i], worst dip in ships-still-ours over i's inbound arrivals)`,
+     * computed by [Worker.projectedFree] out of [Worker.project] — the same verified machinery, in
+     * the same loop shape as [Worker.firstLossStep]. Two deliberate asymmetries:
+     *
+     *  - **A source with nothing inbound keeps exactly `s.ships[i]`.** No traffic, no correction,
+     *    so on a quiet board the ranking is bit-identical to the shipped one.
+     *  - **A source projected to be LOST is not demoted** — its key stays `s.ships[i]`. Demoting it
+     *    would be a *preference* ("prefer to launch from safe planets"), which section 27.4 says is
+     *    the class of change that has never gated, and it would also silently delete the
+     *    evacuation option, since every ship on a doomed planet is launchable right now and is
+     *    strictly better spent than surrendered. Only the "already spoken for" correction is
+     *    applied, and only downward, and only where the planet survives to feel it.
+     *
+     * **The known risk, recorded before measuring.** NECROZMA.md 7.3(5) says explicitly *"Do NOT
+     * widen source selection"*: `srcMode = union` cost **31 points**, because the genome indexes
+     * into a *ranked list*, so re-ranking changes what every gene value means and the shift buffer
+     * stops carrying information across ticks. This change re-ranks. It does not *widen* — the
+     * candidate set and `srcRanks` are untouched, and the key only ever moves downward — but the
+     * gene-meaning objection applies to it in full, and it is the leading a-priori explanation for
+     * a negative result.
+     *
+     * `false` (default) is bit-identical to every earlier configuration: [Worker.selectSources]
+     * does not take the branch and [Worker.buildEvents] is never called from it.
+     */
+    val projectSource: Boolean = false,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -1856,14 +1904,63 @@ class RheaAgent(
             return true
         }
 
+        /**
+         * The ranking key [selectSources] uses when [projectSource] is on: the **free** part of
+         * `j`'s garrison, i.e. what is still ours after the fleets already in the air aimed at `j`
+         * have resolved, floored by nothing and capped by what is on the planet today.
+         *
+         * This is not new projection math. It is the same walk over `j`'s inbound arrival steps
+         * that [firstLossStep] does, calling the same [project]; the only difference is what it
+         * accumulates. A separate function rather than a flag on [firstLossStep] because that one
+         * returns a *step* and short-circuits on the first loss, and this one needs the worst
+         * **dip** over the whole trajectory and must keep going past a step that does not lose the
+         * planet.
+         *
+         * `project(s, j, st, who)` settles every fleet strictly before `st` and returns the net
+         * ships landing at exactly `st` in [projOther], signed positive = "against [who]". So for
+         * a planet of ours the garrison immediately after step `st` resolves is
+         * `projShips - projOther`, which is exactly the quantity taken here.
+         *
+         * Returns `s.ships[j]` unchanged when nothing is inbound, and also when the planet is
+         * projected to leave our hands — see [projectSource] for why the doomed case is
+         * deliberately not a demotion.
+         */
+        fun projectedFree(s: FastSim, who: Int, j: Int): Double {
+            val cur = s.ships[j]
+            var e = evHead[j]
+            if (e < 0) return cur
+            var worst = cur
+            while (e >= 0) {
+                val st = evStep[e]
+                if (st >= 1) {
+                    project(s, j, st, who)
+                    // Already out of our hands before this step resolves: not a demotion.
+                    if (projOwner != who) return cur
+                    val free = projShips - projOther
+                    // Lost AT this step (`projOwner` is the owner BEFORE `st` resolves, so the
+                    // flip shows up here as a negative remainder rather than in `projOwner`).
+                    // Also not a demotion - see [projectSource] for why the doomed case is left
+                    // alone rather than driven to zero.
+                    if (free < 0.0) return cur
+                    if (free < worst) worst = free
+                }
+                e = evNext[e]
+            }
+            return worst
+        }
+
         /** Top-[srcRanks] owned planets with a free transporter, ranked by garrison size. */
         fun selectSources(s: FastSim, who: Int): Int {
             var cnt = 0
             val n = s.n
+            if (projectSource) buildEvents(s)
             for (i in 0 until n) {
                 if (s.owner[i] != who || s.tDest[i] >= 0) continue
-                val v = s.ships[i]
-                if (v <= 0.0) continue
+                val cur = s.ships[i]
+                if (cur <= 0.0) continue
+                // Ranking key only. `decodeGene` still commits out of `s.ships[src]`, which is
+                // exact: the decode happens on the step the action is applied.
+                val v = if (projectSource) projectedFree(s, who, i) else cur
                 var pos: Int
                 if (cnt < srcRanks) {
                     pos = cnt; cnt++

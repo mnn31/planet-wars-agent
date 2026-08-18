@@ -5045,3 +5045,208 @@ objective shape, map-adaptive depth).
 
 Banked for any future session: the **noise floor of 38.1**, and the rollouts-per-move cost table of
 37.7 (`projectDefence` costs 13-33% of search on 20-30 planet boards).
+
+---
+
+## 39. Session 8 — anti-1 revealed, a dead instrument, and the source-side twin that does not exist
+
+Brief: "dissect the weak point of anti-1 so we can beat it more often, without overfitting and
+losing to other bots", then measure the result against Necrozma, Wolfe's, the anti replica, and
+Masked Royal.
+
+**Result: no change to any deployed agent.** The candidate (`dusk-necrozma`) screened null. The
+session's value is in two things that are not a win: an intelligence windfall on the rank-4 agent,
+and a structural finding that closes an entire direction of future work.
+
+### 39.1 The windfall — anti-1 is fully described by its own authors
+
+On 2026-08-10 the organiser updated `simonlucas.github.io/planet-wars-rts` (commits `dcf5b91`,
+`978ba5f`) with a CoG 2026 rules page and two PDFs from WCCI 2026. Archived locally at
+`rival-archive/anti-wcci/`. Until now `anti-1` was unreadable (private repo, no logs, no papers -
+NECROZMA.md 14). It is now the best-documented agent in the field except our own.
+
+**Who.** Team Anti, University of Pretoria: Aren Repko, Alec Watson, Daniel Geerdink. Supervisors
+Prof. Nelishia Pillay, Dr. Thambo Nyathi. `anti-1` won IEEE WCCI 2026.
+
+**How it was built.** An LLM-driven (1+1) hill climber over the agent's *source code*: one
+structural mutation per iteration, promoted only if it beats the current champion in self-play by a
+fixed win-rate threshold. **20 promotions over 558 iterations (3.6% acceptance).** Structurally the
+same loop as ours; the mutation operator is an LLM edit rather than a human hypothesis, and the
+acceptance test is self-play rather than a pre-registered gate.
+
+**What it is.** Not a planner. Per their slides: candidate fleet dispatches, each constrained by a
+per-planet survival calculation, ranked by a multi-factor heuristic, with the top candidates
+validated by forward simulation inside a fixed 45ms budget; simulation horizon extended dynamically
+for the best candidates; threat response that reinforces at-risk planets and *abandons those that
+cannot be defended*; neutral expansion weighted by growth rate, proximity, and "strategic position".
+It evaluates single dispatches for the current turn. Our genome is a 42-tick macro-action sequence.
+**That is the real difference between the two agents.**
+
+**Their stated limitation, verbatim:** they would like to model the opponent's moves "instead of
+assuming static moves for forward models". Their rollouts assume the opponent does nothing.
+
+**The tell.** Their published round robin (top 7 distinct from 37 entries):
+
+| anti-1 vs | win rate |
+|---|---|
+| anti-0 | 76.0% |
+| teamtitansagentv3 | **80.5%** |
+| gnn_cont999_128_top64 | 82.8% |
+| nanaboshi08271 | 97.2% |
+| adversarial-dba | 98.1% |
+| galacticarmada | 99.4% |
+| **overall** | **89.0%** |
+
+94-99% against every RL, GNN and heuristic entry - and 80.5% against the one agent described as
+"human heuristics *together with forward planning*". **Their margin collapses by 15 points against a
+planner**, which is what 558 iterations of self-play against a greedy lookahead would predict.
+
+**Two rules facts banked from the same update.** The round robin is over **distinct** entries, so
+our ranks 1/2/3 collapse to one slot (almost certainly Wolfe's) - the podium sweep is a leaderboard
+artifact, not three results. And the deciding statistic is *"Overall = mean of per-opponent win
+rates (each opponent weighted equally)"*: **flat weighting**, so beating galacticarmada counts
+exactly as much as beating anti-1. Section 36's 439-1 over the readable field is on-target for this
+metric. Deadline is Aug 30 **Anywhere on Earth** (midnight UTC-12).
+
+### 39.2 AntiReplicaAgent — faithful to the slides, and a dead instrument
+
+`ours/sparring/AntiReplicaAgent.kt`, built from the published description: survival-constrained
+candidate generation, multi-factor ranking, elimination-round forward simulation on `FastSim` with
+resumed snapshots, phase-aware aggression, and a deliberately static opponent in rollouts. Budget is
+count-bounded (`fixedEvals`, one eval = one simulated tick) rather than wall-clock, matching the
+sebba/warrior convention so results are load-immune. Also added `xvsx` mode to `RunExp.kt`: every
+existing head-to-head mode pins a seat to a Rhea config, so calibrating a new sparring partner
+against the *existing* field was not expressible.
+
+| AntiReplica[1200] vs | n | win rate |
+|---|---|---|
+| CarefulRandom | 100 | 100.0% |
+| PassivePuncher | 100 | 98.0% |
+| GreedyHeuristic | 100 | 87.0% |
+| TitansHeuristic (V1) | 100 | 78.0% |
+| PlanetWarriorV2[1200] | 30 | 63.3% |
+| GalacticArmada | 100 | **27.0%** |
+| Sebba14Champion[1200] | 100 | 2.0% (~200x compute mismatch, meaningless) |
+
+**The replica is not a stand-in for anti-1 and must never be treated as one.** Real anti-1 beats
+galacticarmada **99.4%**; the replica manages **27.0%** against our port of the same agent, whose
+constants are copied as-is from Priwinn's public source. A five-slide deck describes an
+architecture, not an agent - the twenty accepted structural mutations that made it strong are not in
+any slide.
+
+One near-miss to disarm explicitly: the replica beats our `TitansHeuristic` 78.0% and real anti-1
+beat `teamtitansagentv3` 80.5%. **That is a coincidence, not a calibration.** Our port is TeamTitans'
+V1-era `StrategicHeuristicAgent`; `teamtitansagentv3` is a different and much stronger private agent.
+
+### 39.3 Baseline matrix — which instruments can actually resolve anything
+
+Champion is `wolfes-incineroar` (`2fd1340`) at `fixed=1200`; all cells 120 games, mirrored.
+
+| Wolfe's vs | W-L | win rate | Wilson 95% | sig | verdict |
+|---|---|---|---|---|---|
+| AntiReplica[1200] | 120-0 | **100.0%** | [96.9%, 100%] | yes | **dead instrument, zero resolving power** |
+| Masked Royal | 72-48 | **60.0%** | [51.1%, 68.3%] | **yes** | reproduces the original gate |
+| Necro[fixed=1200] | 64-56 | 53.3% | [44.4%, 62.0%] | no | **the live instrument** |
+
+The Masked Royal cell is the session's quality control: Wolfe's gated at **61.5%** over 200 games
+when it shipped, and reads **60.0%** here on a fresh seed. The harness reproduces a known result to
+within a point.
+
+**This is why the anti-counter line of attack was abandoned rather than pursued.** An opponent that
+cannot take a single game off the champion cannot tell us whether a candidate is better or worse
+than the champion. Tuning against it would have fit our own reconstruction of anti, which is exactly
+the overfitting the brief forbade, with an extra layer of self-deception on top. Necrozma, dead even
+and not significant, is the only external cell with room to move.
+
+### 39.4 dusk-necrozma — `projectSource`, and a hypothesis that was half false
+
+Premise: `projectDefence` made *target* pricing exact (section 27), and the symmetric half was never
+done - `selectSources` ranks candidate sources by `s.ships[i]` alone, with no awareness of what is
+inbound to them. Implemented as `projectSource: Boolean = false` on `RheaAgent`, token `projectSrc`
+in `RunExp`, reusing `buildEvents`/`project()`; the ranking key becomes `min(current ships, worst
+dip in ships-still-ours across that planet's inbound arrivals)`. Candidate set and `srcRanks` are
+untouched and the key only ever moves downward.
+
+**The literal framing is vacuous, and this was established before measuring.** `decodeGene` runs at
+the rollout step the action is applied on - decode, then `s.stepAs(...)` in the same iteration. The
+launch time *is* now, so `s.ships[src]` is **exact by construction**. There is no sizing error on the
+source side analogous to the one `projectDefence` fixed on the target side. The only non-vacuous
+reading left is the *ranking key*.
+
+**And a prior result contradicts even that.** NECROZMA.md 7.3(5), verbatim: *"Do NOT widen source
+selection."* `srcMode=union` cost **31 points** (37.5%, n=16), and the stated mechanism generalises
+to any source re-ranking - the genome indexes into a ranked list, so changing the ranking changes
+what every gene value means and the shift buffer stops carrying information across ticks. This was
+recorded in the KDoc as the leading a-priori explanation *before* the cells were run.
+
+Two judgement calls worth keeping. A source projected to be **lost is not demoted** - its key stays
+`s.ships[i]`, because demoting it is a *preference* ("prefer safe sources") and it would silently
+delete the evacuation option, since every ship on a doomed planet is launchable right now. And one
+real bug was caught and fixed mid-session: `projOwner` from `project(s,j,st,who)` is the owner
+*before* step `st` resolves, so a planet killed by its **first** inbound fleet still reports
+`projOwner == who` with a negative remainder; the first implementation drove that key to 0, a full
+veto in exactly the case the design protects. Guarded with `if (free < 0.0) return cur`. No number
+below came from the buggy version.
+
+### 39.5 Results — null at both budgets
+
+| # | cell | n | W-L | win rate | Wilson 95% | sig |
+|---|---|---|---|---|---|---|
+| 1 | null control, champion vs champion (seed 91010) | 60 | 33-27 | **55.0%** | [42.5%, 66.9%] | no |
+| 2 | candidate vs champion @`fixed=1200` (seed 91011) | 120 | 65-55 | **54.2%** | [45.3%, 62.8%] | no |
+| 3 | candidate vs champion @`fixed=2400` (seed 91012) | 120 | 65-55 | **54.2%** | [45.3%, 62.8%] | no |
+| 4 | candidate vs `necro:fixed=1200` (seed 91013) | 120 | 68-52 | 56.7% | [47.7%, 65.2%] | no |
+
+**Every cell is inside the 38.1 noise floor**, and the provably-inert control read **+5 points** on
+the same harness - that is the honest yardstick for how much of 54.2% is real.
+
+The screening rule (accuracy fixes hold or grow at higher budget, tuning decays) reads 54.2% ->
+54.2%, i.e. flat. **This is not "the accuracy-fix pattern".** The rule discriminates between two
+*real* effects; both readings here are null, and the flatness of a null is the flatness of zero.
+Calling it a transfer would be reading structure into noise.
+
+**Liveness check** - a null and a silently-inert flag look identical, so cost was measured
+separately (`runExp bench`, single-threaded, time-budget mode):
+
+| planets | rollouts/move OFF | ON | delta |
+|---|---|---|---|
+| 10 | 1637 | 1657 | +1.2% (noise) |
+| 20 | 863 | 766 | **-11.2%** |
+| 30 | 440 | 408 | **-7.3%** |
+
+The flag does real work and costs 7-11% of search at 20-30 planets. Zero measurable benefit, real
+cost: **strictly negative for deployment.**
+
+### 39.6 The finding worth banking — there is no source-side twin
+
+The reusable result is not the candidate, it is the asymmetry that killed it:
+
+> **`projectDefence` has no source-side twin, because a source's state at launch time is already
+> exact.** `decodeGene` commits out of `s.ships[src]` on the step the action is applied, so there is
+> no forecasting error to correct. The only thing left on the source side is a *ranking*, and
+> NECROZMA.md 7.3(5) already establishes that re-ranking sources is at best free and at worst
+> catastrophic, because gene-value semantics are tied to rank order.
+
+This also sharpens *why* `projectDefence` gated, correcting the loose reading in section 27's
+summary: it fixed the **action encoding** - what fleet size a gene decodes to, the `sizeFloor`
+family - and not merely a ranking. The ranking half of that mechanism has never paid, in any
+session. **No future session should look for a source-side projection fix; it does not exist.**
+
+Section 35's project law survives intact and is now better specified. Knowledge-side changes gate
+only when the knowledge reaches the *action encoding*. Knowledge that only reorders a candidate list
+has produced twelve nulls and one 31-point loss.
+
+### 39.7 Status
+
+**No change to any deployed agent. Nothing submitted. Nothing contacted.** `projectSource` stays in
+as a documented, defaulted-off, measured parameter (as `reinforceGate` does), so the negative result
+is preserved rather than lost; the champion path is bit-identical with the flag off.
+
+Running total since Wolfe's Incineroar shipped: **twelve consecutive nulls** (eleven in section 38,
+one here). That is the shape of a converged search, not a run of bad luck. Board at 2026-08-18
+16:51: ranks **1, 2, 3** (39.62 / 37.98 / 37.04), best non-ours agent `anti-1` at 36.22, margin
+**3.40 mu**, field silent since Aug 11, no `anti-2`, 12 days to deadline.
+
+Banked for any future session: **39.1** (anti-1's architecture, provenance, and the flat
+mean-of-per-opponent-win-rates scoring rule), **39.3** (the replica is a dead instrument; Necrozma
+is the live one), and **39.6** (no source-side twin exists).
