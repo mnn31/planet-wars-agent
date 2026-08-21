@@ -125,6 +125,10 @@ data class RheaCfg(
     val adaptVerbose: Boolean = false,
     // ---- dusk-necrozma: source-side arrival projection ----
     val projectSrc: Boolean = false,
+    // ---- evolution loop gen001+gen002, one default-off switch, both arms in one tree ----
+    val beldum: Boolean = false,
+    val homeGuard: Double = 0.5,
+    val contestGuard: Double = 0.5,
 ) {
     /** The bare search agent. */
     fun build(seed: Long?): RheaAgent = RheaAgent(
@@ -150,6 +154,7 @@ data class RheaCfg(
         reinforceSize = reinforceSize,
         anytime = anytime, anytimeCapFraction = anytimeCap,
         projectSource = projectSrc,
+        beldum = beldum, homeGuard = homeGuard, contestGuard = contestGuard,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -233,6 +238,9 @@ fun parseCfg(spec: String): RheaCfg {
             "elimSpeedW" -> c.copy(elimSpeedW = v.toDouble())
             "projectDef" -> c.copy(projectDef = v.toBoolean())
             "projectSrc" -> c.copy(projectSrc = v.toBoolean())
+            "beldum" -> c.copy(beldum = v.toBoolean())
+            "homeGuard" -> c.copy(homeGuard = v.toDouble())
+            "contestGuard" -> c.copy(contestGuard = v.toDouble())
             "reinforceGate" -> c.copy(reinforceGate = v.toBoolean())
             "slotW" -> c.copy(slotW = v.toDouble())
             "slotMode" -> c.copy(slotMode = v)

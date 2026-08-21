@@ -34,12 +34,26 @@ private fun qualMaxTicks(): Int = envInt("AGENT_QUAL_MAX_TICKS", 2000)
 private fun searchThreads(): Int = envInt("AGENT_THREADS", 1)
 private fun searchEpochs(): Int = envInt("AGENT_EPOCHS", 1)
 
-/** Builds the competition agent with its session-level time management attached. */
+/**
+ * Builds the competition agent with its session-level time management attached.
+ *
+ * **beldum** is on HERE and nowhere else: the flag defaults to false in [RheaAgent] and in
+ * [RheaAgent.wolfesIncineroar], so every experiment, test and sparring path still compiles and
+ * runs the gen000 champion, and this one call site is what the league actually plays. The two
+ * guard fractions are the values the external gate ran: 79.2% / 85.8% over the champion at
+ * fixed=1200 on two machines, 85.0% [77.5, 90.3] at fixed=4800.
+ *
+ * Time management is deliberately untouched — beldum is the same search with different gene
+ * decodes, so the qualifier/league split below is the one onix shipped.
+ */
 fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
     inner = RheaAgent.wolfesIncineroar(
         timeBudgetMillis = qualifierBudgetMs(),
         threads = searchThreads(),
         epochs = searchEpochs(),
+        beldum = true,
+        homeGuard = 0.5,
+        contestGuard = 0.5,
     ),
     qualifierBudgetMs = qualifierBudgetMs(),
     leagueBudgetMs = leagueBudgetMs(),

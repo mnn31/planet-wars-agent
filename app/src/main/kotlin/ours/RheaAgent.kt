@@ -581,6 +581,60 @@ class RheaAgent(
      * does not take the branch and [Worker.buildEvents] is never called from it.
      */
     val projectSource: Boolean = false,
+
+    /**
+     * **beldum** — the evolution loop's gen001+gen002 promotions, behind ONE default-off switch so
+     * that a single compiled tree carries both arms of the external gate. Off, every site below is
+     * skipped and the agent is bit-identical to the gen000 working-tree champion. On, it enables:
+     *
+     * 1. **Forward staging** ([stageTransfer]) — an addition to the action alphabet, riding on the
+     *    reinforce symbol's existing redundant fall-through (nothing threatened, nothing doomed ->
+     *    currently just an attack that target ranks 0..3 already reach). Ships standing on a REAR
+     *    planet — one far from every planet we do not own — are effectively out of the game: every
+     *    capture from there is long-flighted, and under [sizeFloor] most of those launches are
+     *    simply cancelled, so the gene is burned. Nothing in the alphabet can move that garrison
+     *    somewhere useful, because our own planets are only ever reachable as targets when they are
+     *    threatened ([reinforce]) or doomed ([evac]). This decodes to "send ships to a planet of
+     *    ours strictly CLOSER to the front line than the source is", sized by the gene's own
+     *    fraction locus, so the size locus stays live. The alphabet size is unchanged and no
+     *    existing gene value changes meaning.
+     *
+     * 2. **Home guard** ([homeGuard]) — an attack-size decode BOUND that keeps a garrison back
+     *    against the nearest strikeable enemy planet.
+     */
+    val beldum: Boolean = false,
+
+    /**
+     * **Home guard**: fraction of a nearby enemy garrison that a source must keep back when it
+     * launches an attack. Inert unless [beldum] is on.
+     *
+     * The rollout's opponent model is `none`, so every plan the search scores is priced as if the
+     * enemy never answers. A source emptied to the last ship therefore looks free, and the cost
+     * only appears in the real game when a strong enemy planet within striking distance takes the
+     * naked planet for nothing. This is a decode BOUND, not a preference: the launch is capped at
+     * `avail - min(homeGuard x strongest reachable enemy garrison, 0.5 x avail)`, so at least half
+     * the garrison is always still launchable and a quiet neighbourhood changes nothing at all.
+     * "Reachable" means an enemy planet with a free transporter whose flight time to the source is
+     * no longer than our own fleet's flight time to its target, i.e. it can strike inside the
+     * window we are exposed for.
+     */
+    val homeGuard: Double = 0.5,
+
+    /**
+     * **Contest guard**: fraction of a nearby enemy garrison that is assumed to answer a capture
+     * before our fleet lands. Inert unless [beldum] is on; set to 0.0 with [beldum] on to get the
+     * gen002 arm (staging + home guard only).
+     *
+     * `projectDefence` prices a target against the fleets already in the air. It cannot see an
+     * enemy planet that is simply *sitting there* with a free transporter, closer to the target
+     * than we are - and because the rollout opponent does nothing, the search never discovers
+     * that such a capture is answered for free. This is a decode BOUND: when the strongest enemy
+     * planet that can reach the target STRICTLY BEFORE us could commit more ships than the
+     * surplus our fleet would land with, the launch is cancelled outright and the gene becomes a
+     * no-op, keeping both the ships and the source's launch slot. A target with no free enemy
+     * planet in range changes nothing at all.
+     */
+    val contestGuard: Double = 0.5,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -786,8 +840,19 @@ class RheaAgent(
          * "late" reinforcement lands on a freshly-captured, thinly-held planet and is very often
          * a cheap recapture, and inside a search with a forward model a hand-coded veto removes
          * options the search was already pricing correctly.
+         *
+         * [beldum] defaults to OFF, so a bare call is bit-identical to every earlier release of
+         * this factory; the served path in [ours.server.buildLeagueAgent] opts in explicitly, and
+         * that is the only place it is on.
          */
-        fun wolfesIncineroar(timeBudgetMillis: Long, threads: Int = 1, epochs: Int = 1): RheaAgent = RheaAgent(
+        fun wolfesIncineroar(
+            timeBudgetMillis: Long,
+            threads: Int = 1,
+            epochs: Int = 1,
+            beldum: Boolean = false,
+            homeGuard: Double = 0.5,
+            contestGuard: Double = 0.5,
+        ): RheaAgent = RheaAgent(
             timeBudgetMillis = timeBudgetMillis,
             horizon = 42,
             reinforce = true,
@@ -801,6 +866,9 @@ class RheaAgent(
             projectDefence = true,
             threads = threads,
             epochs = epochs,
+            beldum = beldum,
+            homeGuard = homeGuard,
+            contestGuard = contestGuard,
         )
 
         /** last entry is the special "send just enough to take it" option */
@@ -1035,7 +1103,15 @@ class RheaAgent(
     var lastNanos = 0L
         private set
 
-    override fun getAgentType(): String = "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${budgetMs}ms"
+    /**
+     * The suffix is APPENDED and only when [beldum] is on, so the flag-off string is byte-for-byte
+     * what every earlier release reported. It sits after the `-<budget>ms` field that
+     * [ours.server.ServerBench] parses the budget out of, and carries no `<digits>ms` of its own,
+     * so that regex still matches the budget and nothing else.
+     */
+    override fun getAgentType(): String =
+        "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${budgetMs}ms" +
+            (if (beldum) "+beldum(hg=$homeGuard,cg=$contestGuard)" else "")
 
     override fun prepareToPlayAs(player: Player, params: GameParams, opponent: String?): String {
         super.prepareToPlayAs(player, params, opponent)
@@ -1679,6 +1755,7 @@ class RheaAgent(
             } else if (reinforce && tRank == tgtRanks) {
                 if (reinforceTarget(s, who, src)) return true
                 if (evac && !evacSymbolOn && evacuate(s, who, src)) return true
+                if (stageTransfer(s, who, src, g[b + 2])) return true
             }
             val nTgt = selectTargets(s, who, src)
             if (nTgt == 0) return false
@@ -1718,6 +1795,23 @@ class RheaAgent(
                 // "just enough": defence plus a small margin, capped at what we have
                 val need = tgtDef[slot] + 1.0 + atkMarginEff
                 if (need >= avail) avail else need
+            }
+            if (beldum && homeGuard > 0.0 && num > 0.0) {
+                val window = s.arriveTicks[src * s.n + dst]
+                val reserve = kotlin.math.min(homeGuard * strikeThreat(s, who, src, window), 0.5 * avail)
+                val cap = avail - reserve
+                if (num > cap) {
+                    val need = tgtDef[slot] + 1.0 + atkMarginEff
+                    // keep the guard; cancel outright only when the capped fleet can no longer
+                    // take the planet and the size floor would have refused it anyway
+                    num = if (cap >= need || !sizeFloor) cap else 0.0
+                }
+            }
+            if (beldum && contestGuard > 0.0 && num > 0.0) {
+                // the ships that would actually be standing on the planet after the capture
+                val surplus = num - (tgtDef[slot] + 1.0)
+                val relief = reliefThreat(s, who, dst, s.arriveTicks[src * s.n + dst])
+                if (relief > 0.0 && surplus < contestGuard * relief) num = 0.0
             }
             if (num <= 0.0) return false
             if (num > avail) num = avail
@@ -1964,6 +2058,111 @@ class RheaAgent(
                 e = evNext[e]
             }
             return worst
+        }
+
+        // ---- beldum decode helpers ------------------------------------------------------------
+        //
+        // Evolved by the ab1 llmevo run (iterations 59 / 82 / 93) and
+        // gated externally: 79.2% / 85.8% over the champion at fixed=1200 on two machines, and
+        // 85.0% [77.5, 90.3] at fixed=4800. Ported here on top of the onix speedups, whose
+        // changes are bit-identical, so the gate results carry over unchanged. 2026-08-21.
+        //
+        // Every function below is pure static geometry plus the CURRENT garrisons: nothing is
+        // predicted, no opponent model is consulted, and none of them is reachable with
+        // [beldum] off.
+
+        /**
+         * Largest enemy garrison that could land on [i] within [window] ticks, counting only
+         * enemy planets whose own transporter is free (a planet with a fleet already out cannot
+         * launch again until it lands). Static geometry plus the current garrisons: nothing is
+         * predicted and no opponent model is involved.
+         */
+        fun strikeThreat(s: FastSim, who: Int, i: Int, window: Int): Double {
+            val n = s.n
+            var worst = 0.0
+            for (k in 0 until n) {
+                if (k == i) continue
+                val o = s.owner[k]
+                if (o == who || o == FastSim.NEUTRAL) continue
+                if (s.tDest[k] >= 0) continue
+                if (s.arriveTicks[k * n + i] > window) continue
+                val v = s.ships[k]
+                if (v > worst) worst = v
+            }
+            return worst
+        }
+
+        /**
+         * Largest enemy garrison that could be dropped onto [dst] STRICTLY BEFORE our own fleet
+         * lands there, counting only enemy planets whose transporter is free (a planet with a
+         * fleet already out cannot launch again until it lands). Static geometry against the
+         * current garrisons: nothing is predicted and no opponent model is involved.
+         */
+        fun reliefThreat(s: FastSim, who: Int, dst: Int, ticks: Int): Double {
+            val n = s.n
+            var worst = 0.0
+            for (k in 0 until n) {
+                if (k == dst) continue
+                val o = s.owner[k]
+                if (o == who || o == FastSim.NEUTRAL) continue
+                if (s.tDest[k] >= 0) continue
+                if (s.arriveTicks[k * n + dst] >= ticks) continue
+                val v = s.ships[k]
+                if (v > worst) worst = v
+            }
+            return worst
+        }
+
+        /**
+         * Distance from planet [i] to the nearest planet [who] does not own, i.e. how far from
+         * the front line it sits. 0.0 when everything on the board is ours.
+         */
+        fun frontDistance(s: FastSim, who: Int, i: Int): Double {
+            val n = s.n
+            val base = i * n
+            var d = Double.MAX_VALUE
+            for (k in 0 until n) {
+                if (k == i || s.owner[k] == who) continue
+                val v = s.dist[base + k]
+                if (v < d) d = v
+            }
+            return if (d == Double.MAX_VALUE) 0.0 else d
+        }
+
+        /**
+         * **Forward staging** (see [beldum]): move part of a rear planet's garrison to a planet of
+         * ours that is strictly closer to the front, sized by the gene's fraction locus [fIdx].
+         * Nothing is predicted and no opponent model is involved - both distances are static map
+         * geometry against the current ownership.
+         */
+        fun stageTransfer(s: FastSim, who: Int, src: Int, fIdx: Int): Boolean {
+            if (!beldum) return false
+            val avail = s.ships[src]
+            if (avail <= 1.0) return false
+            val n = s.n
+            val dSrc = frontDistance(s, who, src)
+            if (dSrc <= 0.0) return false
+            val base = src * n
+            var best = -1
+            var bestScore = 0.0
+            for (j in 0 until n) {
+                if (j == src || s.owner[j] != who) continue
+                if (!s.landsInTime(src, j)) continue
+                val dJ = frontDistance(s, who, j)
+                if (dJ >= dSrc) continue
+                val ticks = s.arriveTicks[base + j]
+                val score = (dSrc - dJ) / (ticks + 8.0)
+                if (score > bestScore) { bestScore = score; best = j }
+            }
+            if (best < 0) return false
+            val fr = FRACS[fIdx]
+            var num = if (fr > 0.0) avail * fr else avail
+            if (num > avail) num = avail
+            if (num <= 0.0) return false
+            decSrc = src
+            decDst = best
+            decNum = num
+            return true
         }
 
         /** Top-[srcRanks] owned planets with a free transporter, ranked by garrison size. */
