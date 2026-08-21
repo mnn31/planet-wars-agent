@@ -130,6 +130,18 @@ tasks.register<JavaExec>("runExp") {
     maxHeapSize = "4g"
 }
 
+// Timing probe for Mega Heracross. RunExp's `bench` mode measures rollouts/ms, which is
+// meaningless for a compute-flat agent that runs no rollouts; this one measures per-move wall
+// clock directly. See ours/sparring/heracross/BenchHeracross.kt.
+tasks.register<JavaExec>("benchHeracross") {
+    mainClass.set("ours.sparring.heracross.BenchHeracrossKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) })
+    val raw = project.findProperty("args")?.toString()
+    args = raw?.split(" ")?.filter { it.isNotBlank() } ?: listOf()
+    maxHeapSize = "4g"
+}
+
 tasks.register<JavaExec>("runRemotePairEvaluation") {
     // Kotlin entry point above
     mainClass.set("games.planetwars.runners.RunRemotePairEvaluationKt")

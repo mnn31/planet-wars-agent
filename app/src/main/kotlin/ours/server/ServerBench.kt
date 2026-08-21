@@ -80,10 +80,32 @@ private fun overhead(planets: Int, moves: Int, legacy: Boolean) {
 }
 
 /**
+ * Per-move wall-clock ceiling enforced against a compute-flat served agent, round trip included.
+ * The qualifier's admission run (`runners/EvaluateAgent.kt`) times a move out at 40 ms, so this
+ * is that limit less a margin for host contention. Measured worst warm move for Heracross is
+ * 1.88 ms and worst cold move ~20 ms (labnotes/raw/heracross_bench.txt), so a breach here is a
+ * real regression, not a tight threshold.
+ */
+private const val FLAT_MOVE_CEILING_MS = 35.0
+
+/**
  * Plays [games] games of [ticks] getAction calls each through one websocket session against the
- * real served agent, and prints the agent type (which carries the budget) for each game. This is
- * the acceptance check for the two-phase time management: game 1..rampAfterGames must report the
- * qualifier budget and the rest the league budget.
+ * real served agent, and prints the agent type for each game.
+ *
+ * TWO REGIMES, because the served agent is now selectable (`AGENT_IMPL`, see [buildLeagueAgent]):
+ *
+ *  - A BUDGET-CARRYING agent (RHEA, whose `getAgentType` ends in `-<n>ms`) is checked exactly as
+ *    before: game 1..rampAfterGames must report the qualifier budget and the rest the league
+ *    budget. This is the acceptance check for the two-phase time management.
+ *  - A COMPUTE-FLAT agent (Mega Heracross) reports no budget in its type because it has no
+ *    search deadline to report - see [buildLeagueAgent]'s comment for why it is served without
+ *    [TwoPhaseRheaAgent]. Asserting a budget regime against it would be asserting the presence of
+ *    a mechanism the agent deliberately does not have, so the budget check is replaced (NOT
+ *    skipped) by the two properties that are actually load-bearing for such an agent: it must
+ *    report a stable, non-empty agent type across the whole session, and no move may exceed
+ *    [FLAT_MOVE_CEILING_MS].
+ *
+ * Only the BENCH's expectations were adjusted here. Nothing on the served path changed.
  */
 private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = false) {
     val port = freePort()
@@ -92,9 +114,18 @@ private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = fal
     Thread { server.start(wait = true) }.apply { isDaemon = true }.start()
 
     val remote = RemoteAgent("<unused>", port = port)
-    waitForAgentType(remote, maxRetries = 60, initialDelayMs = 200.0)
+    val firstType = waitForAgentType(remote, maxRetries = 60, initialDelayMs = 200.0)
 
     var ok = true
+    // Decided once, from the type the agent reports before any game: does this agent carry a
+    // search budget at all? Deciding per game would let a malformed type silently downgrade the
+    // strict RHEA assertion into the lenient flat one.
+    val budgetCarrying = Regex("-(\\d+)ms").containsMatchIn(firstType)
+    println(
+        "session mode: agentType='$firstType' -> " +
+            if (budgetCarrying) "BUDGET-CARRYING (two-phase budget assertion active)"
+            else "COMPUTE-FLAT (type-stability + ${FLAT_MOVE_CEILING_MS}ms/move assertion active)"
+    )
     for (g in 1..games) {
         // alternate between qualifier-shaped and league-shaped params so both signals are
         // exercised: games 1..12 use the qualifier's exact GameParams, the rest the league's
@@ -112,13 +143,25 @@ private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = fal
         val a = samples.toDoubleArray(); a.sort()
         val expectQual = params.maxTicks < 2000 || g <= 12
         val budgetInType = Regex("-(\\d+)ms").find(reported)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-        // Read the expectation from the same source ServerMain serves from, rather than repeating
-        // the numbers here. Session 6 lowered the qualifier budget 35 -> 30 ms and this assertion
-        // was not updated with it, so the session test failed on a correct agent for two sessions
-        // (SUBMISSION.md's checklist requires it to print SESSION TEST PASSED, so a stale literal
-        // here blocks a release for no reason).
-        val expected = if (expectQual) qualifierBudgetMs() else leagueBudgetMs()
-        val verdict = if (budgetInType == expected) "ok" else "MISMATCH(expected ${expected}ms)".also { ok = false }
+        val verdict = if (budgetCarrying) {
+            // Read the expectation from the same source ServerMain serves from, rather than
+            // repeating the numbers here. Session 6 lowered the qualifier budget 35 -> 30 ms and
+            // this assertion was not updated with it, so the session test failed on a correct
+            // agent for two sessions (SUBMISSION.md's checklist requires it to print SESSION TEST
+            // PASSED, so a stale literal here blocks a release for no reason).
+            val expected = if (expectQual) qualifierBudgetMs() else leagueBudgetMs()
+            if (budgetInType == expected) "ok" else "MISMATCH(expected ${expected}ms)".also { ok = false }
+        } else {
+            // Compute-flat agent: the two properties that can actually regress.
+            when {
+                reported != firstType ->
+                    "UNSTABLE TYPE(first='$firstType')".also { ok = false }
+                a.max() > FLAT_MOVE_CEILING_MS ->
+                    "OVER CEILING(max=%.2fms > %.1fms)".format(a.max(), FLAT_MOVE_CEILING_MS)
+                        .also { ok = false }
+                else -> "ok"
+            }
+        }
         println(
             "game %2d  maxTicks=%4d  agentType='%s'  budget=%3dms  moveMs mean=%6.2f p95=%6.2f max=%6.2f  %s"
                 .format(g, params.maxTicks, reported, budgetInType, a.average(),
@@ -126,10 +169,17 @@ private fun session(games: Int, ticks: Int, planets: Int, anytime: Boolean = fal
         )
     }
     if (!ok) {
-        println("SESSION TEST FAILED: at least one game ran at the wrong budget")
+        println(
+            if (budgetCarrying) "SESSION TEST FAILED: at least one game ran at the wrong budget"
+            else "SESSION TEST FAILED: served type changed mid-session, or a move breached the ceiling"
+        )
         exitProcess(1)
     }
-    println("SESSION TEST PASSED: two-phase budgets behaved as specified over $games games")
+    println(
+        if (budgetCarrying) "SESSION TEST PASSED: two-phase budgets behaved as specified over $games games"
+        else "SESSION TEST PASSED: served type stable at '$firstType' and every move under " +
+            "${FLAT_MOVE_CEILING_MS}ms over $games games"
+    )
 }
 
 fun main(args: Array<String>) {

@@ -25,6 +25,24 @@ import java.util.concurrent.atomic.AtomicInteger
  * e.g. ./gradlew runQuickEval -Pargs="100 40 2000 both"
  */
 
+/**
+ * The agent the qualifier gate scores: whatever `AGENT_IMPL` makes ServerMain serve.
+ *
+ * Deliberately NOT `ours.server.buildLeagueAgent()` itself. On the RHEA path that wrapper reads
+ * its budget from `AGENT_BUDGET_MS`, which would silently discard this task's `budget` argument
+ * and change what the existing `40 40 1000 qualifier` invocation has always measured. So the
+ * RHEA branch reproduces the previous expression exactly, and only the Heracross branch is new.
+ * Heracross ignores `budget` because it is compute-flat - there is no budget to give it.
+ */
+private fun qualifierSubject(budget: Long): PlanetWarsAgent =
+    if ((System.getenv("AGENT_IMPL")?.lowercase() ?: "heracross") == "rhea") {
+        RheaAgent(timeBudgetMillis = budget)
+    } else {
+        ours.sparring.heracross.MegaEvolutionAgent(
+            ours.sparring.heracross.MegaEvolutionAgent.MegaForm.HERACROSS
+        )
+    }
+
 private fun playGame(
     a1: PlanetWarsAgent,
     a2: PlanetWarsAgent,
@@ -167,12 +185,20 @@ fun main(args: Array<String>) {
 
     // The league qualifier gate: >=60% averaged over CarefulRandomAgent and
     // GreedyHeuristicAgent at 40ms/move on GameParams(numPlanets=20, maxTicks=1000).
+    //
+    // This gate evaluates THE AGENT THIS BRANCH ACTUALLY SERVES, not a hardcoded RheaAgent.
+    // It used to build `RheaAgent(timeBudgetMillis = budget)` directly, which was correct while
+    // RHEA was the only thing ServerMain could serve. Now that `AGENT_IMPL` selects the served
+    // agent, a hardcoded RheaAgent here would report a PASS for an agent the submission image
+    // does not contain - a gate that cannot fail is not a gate. See ours/server/ServerMain.kt.
     if (which == "qualifier") {
         val qp = GameParams(numPlanets = 20, maxTicks = 1000, newMapEachRun = false)
+        val served = { qualifierSubject(budget) }
+        println("QUALIFIER subject                 : ${served().getAgentType()}")
         val rc = runMatchup("qual vs CarefulRandom", nGames, nThreads, 1000,
-            { RheaAgent(timeBudgetMillis = budget) }, { CarefulRandomAgent() }, fixedParams = qp)
+            served, { CarefulRandomAgent() }, fixedParams = qp)
         val rg = runMatchup("qual vs Greedy", nGames, nThreads, 1000,
-            { RheaAgent(timeBudgetMillis = budget) }, { GreedyHeuristicAgent() }, fixedParams = qp)
+            served, { GreedyHeuristicAgent() }, fixedParams = qp)
         println("QUALIFIER vs CarefulRandomAgent   : $rc")
         println("QUALIFIER vs GreedyHeuristicAgent : $rg")
         println("QUALIFIER average win rate        : ${"%.1f".format(50.0 * (rc.winRate() + rg.winRate()))}%  (gate is 60%)")

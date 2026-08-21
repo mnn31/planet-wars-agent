@@ -1,4 +1,4 @@
-# Planet Wars RTS competition submission - "Good Enough Randomness" / RheaAgent.
+# Planet Wars RTS competition submission - "Good Enough Randomness" / Mega Heracross.
 #
 # NOTE ON FILENAME: this file replaces upstream's root Dockerfile (backed up
 # unmodified as Dockerfile.upstream). The submission bot
@@ -43,8 +43,18 @@ EXPOSE 8080
 # Explicit main class (ours.server.ServerMain) rather than relying on the jar's
 # manifest Main-Class, which app/build.gradle.kts points at
 # client_server.MultiRTSServer for every Jar task. ServerMain starts our
-# QuietGameAgentServer (no per-frame logging) serving RheaAgent behind
-# TwoPhaseRheaAgent, which picks the per-move budget per game:
+# QuietGameAgentServer (no per-frame logging).
+#
+# WHICH AGENT: AGENT_IMPL selects it. This branch serves Mega Heracross, a
+# compute-flat policy agent (~0.5 ms/move; see
+# app/src/main/kotlin/ours/sparring/heracross/MegaEvolutionAgent.kt for
+# provenance and measured strength). It has no search deadline, so it is served
+# WITHOUT TwoPhaseRheaAgent and the four AGENT_*_MS variables below are INERT
+# on the default path.
+#
+# AGENT_IMPL=rhea restores the previously deployed agent unchanged: RheaAgent
+# behind TwoPhaseRheaAgent, which picks the per-move budget per game using
+# exactly these four variables:
 #
 #   AGENT_BUDGET_MS         35ms  - qualifier regime. The admission run
 #                                   (runners/EvaluateAgent.kt) enforces a 40ms
@@ -63,6 +73,7 @@ EXPOSE 8080
 #
 # All four are read at startup, so the same image can be re-tuned by changing the
 # container's environment rather than rebuilding.
+ENV AGENT_IMPL=heracross
 ENV AGENT_BUDGET_MS=35
 ENV AGENT_LEAGUE_BUDGET_MS=150
 ENV AGENT_RAMP_AFTER_GAMES=12

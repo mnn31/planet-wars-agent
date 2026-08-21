@@ -464,6 +464,33 @@ fun namedOpponent(spec: String): Pair<String, AgentFactory> {
         "greedy", "greedyheuristic" -> "GreedyHeuristic" to { GreedyHeuristicAgent() as PlanetWarsAgent }
         "careful", "carefulrandom" -> "CarefulRandom" to { CarefulRandomAgent() as PlanetWarsAgent }
         "anticat" -> spec to antiCatFactory(spec)
+        /*
+         * MEGA HERACROSS - the agent this branch serves. See the header of
+         * ours/sparring/heracross/MegaEvolutionAgent.kt for provenance and measured strength.
+         *
+         * NO BUDGET ARGUMENT, deliberately. Unlike sebba/warrior/anti/necro, the promoted
+         * HERACROSS form takes the `learnedImitation` branch out of `getAction` and never
+         * reaches an anytime loop, so it has no rollout counter and no clock to bound. It
+         * spends the same fixed compute every move whatever we do. Budget equivalence against
+         * a `fixed=` opponent therefore has to be argued from measured wall clock, not matched
+         * by construction - see labnotes/raw/heracross_bench.txt.
+         *
+         * Spec: "heracross", or "mega:<FORM>" to instantiate any other MegaForm by name.
+         */
+        "heracross" -> "MegaHeracross" to {
+            ours.sparring.heracross.MegaEvolutionAgent(
+                ours.sparring.heracross.MegaEvolutionAgent.MegaForm.HERACROSS
+            ) as PlanetWarsAgent
+        }
+        "mega" -> {
+            val formName = spec.substringAfter(':', "HERACROSS")
+            val form = ours.sparring.heracross.MegaEvolutionAgent.MegaForm.entries
+                .firstOrNull { it.name.equals(formName, true) }
+                ?: error("unknown MegaForm '$formName'")
+            "Mega[${form.name}]" to {
+                ours.sparring.heracross.MegaEvolutionAgent(form) as PlanetWarsAgent
+            }
+        }
         // The strongest non-lineage opponent available: the Necrozma workstream's from-scratch
         // Masked-Royal-class search plus its own exact projection. EXPERIMENTS.md 28 flags the
         // sparring field as a saturated regression floor with no resolving power left, and
