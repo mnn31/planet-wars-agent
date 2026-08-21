@@ -851,6 +851,9 @@ class RheaAgent(
     /** the target-gene value that means "evacuate", or -1 when evacuation has no symbol */
     private val evacSym = if (evacSymbolOn) tgtRanks + (if (reinforce) 1 else 0) else -1
     private val myTailDefends = myTail.lowercase() == "defend"
+
+    /** `macroTicks == 1`, i.e. a gene fires on every tick and `t % macroTicks` is always 0. */
+    private val macroEvery1 = macroTicks == 1
     private val targetAware = fracSet.lowercase() == "aware"
 
     private val oppCodes: IntArray =
@@ -1213,6 +1216,15 @@ class RheaAgent(
         private var evNext = IntArray(0)
         private var evHead = IntArray(0)
 
+        /**
+         * The destinations whose [evHead] entry the previous [buildEvents] left non-empty.
+         * Clearing exactly those is equivalent to refilling the whole head array with -1 (the
+         * only entries that can differ from -1 are the ones the previous build set), and turns
+         * an O(n) fill on every gene decode into O(#fleets in flight).
+         */
+        private var evDirty = IntArray(0)
+        private var evDirtyN = 0
+
         /** test-only: is any transporter inbound to [j]? Valid after [buildEvents]. */
         fun hasTraffic(j: Int): Boolean = j < evHead.size && evHead[j] >= 0
 
@@ -1229,18 +1241,23 @@ class RheaAgent(
             val n = s.n
             if (evHead.size < n) {
                 evStep = IntArray(n); evOwner = IntArray(n); evShips = DoubleArray(n)
-                evNext = IntArray(n); evHead = IntArray(n)
+                evNext = IntArray(n); evHead = IntArray(n) { -1 }; evDirty = IntArray(n)
+                evDirtyN = 0
             }
-            java.util.Arrays.fill(evHead, 0, n, -1)
+            for (k in 0 until evDirtyN) evHead[evDirty[k]] = -1
+            var nd = 0
             for (i in 0 until n) {
                 val d = s.tDest[i]
                 if (d < 0) continue
                 evStep[i] = s.tRemain[i] + 1
                 evOwner[i] = s.tOwner[i]
                 evShips[i] = s.tShips[i]
-                evNext[i] = evHead[d]
+                val h = evHead[d]
+                if (h < 0) evDirty[nd++] = d
+                evNext[i] = h
                 evHead[d] = i
             }
+            evDirtyN = nd
         }
 
         /** result of [project]; fields rather than an allocation, because this is the hot path */
@@ -1995,15 +2012,18 @@ class RheaAgent(
                 // our own in-flight fleets correctly reduce the requirement, and the neutral
                 // surplus (an enemy fleet of X onto a neutral holding G leaves X - G) is visible.
                 buildEvents(s)
+                // `landsInTime` inlined by hand, see [tailAction]: identical predicate.
+                val maxT = s.params.maxTicks
+                val nowTick = s.tick
                 for (j in 0 until n) {
                     if (j == src) continue
-                    if (!s.landsInTime(src, j)) continue
                     val ticks = s.arriveTicks[base + j]
+                    if (ticks >= FastSim.NEVER || nowTick + ticks > maxT) continue
                     project(s, j, ticks + 1, who)
                     if (projOwner == who) continue          // already ours when we would land
                     val defence = projShips + projOther
                     if (defence + 1.0 <= 0.0) continue
-                    val v = (s.growth[j] * 1000.0 + 1.0) / ((defence + 2.0) * (ticks + 8.0))
+                    val v = s.growthScore[j] / ((defence + 2.0) * s.arriveTicksPlus8[base + j])
                     var pos: Int
                     if (cnt < tgtRanks) {
                         pos = cnt; cnt++
@@ -2259,13 +2279,19 @@ class RheaAgent(
             var best = -1
             var bestScore = 0.0
             var bestReq = 0.0
+            // `landsInTime` inlined by hand: one lookup of arriveTicks instead of two, and the
+            // maxTicks / tick reads hoisted out of the loop. Same predicate, same arithmetic.
+            val maxT = s.params.maxTicks
+            val nowTick = s.tick
             for (j in 0 until n) {
-                if (j == src || s.owner[j] == who) continue
-                if (!s.landsInTime(src, j)) continue
+                if (j == src) continue
+                val oj = s.owner[j]
+                if (oj == who) continue
                 val ticks = s.arriveTicks[base + j]
-                val req = s.ships[j] + 1.0 + if (s.owner[j] == FastSim.NEUTRAL) 0.0 else s.growth[j] * ticks
+                if (ticks >= FastSim.NEVER || nowTick + ticks > maxT) continue
+                val req = s.ships[j] + 1.0 + if (oj == FastSim.NEUTRAL) 0.0 else s.growth[j] * ticks
                 if (req >= srcShips) continue
-                val score = (s.growth[j] * 1000.0 + 1.0) / ((req + 2.0) * (ticks + 8.0))
+                val score = s.growthScore[j] / ((req + 2.0) * s.arriveTicksPlus8[base + j])
                 if (score > bestScore) {
                     bestScore = score; best = j; bestReq = req
                 }
@@ -2314,12 +2340,18 @@ class RheaAgent(
             val total = if (proxy) geneTicks + tailTicks else maxOf(geneTicks, tp)
             var t = 0
             var gene = 0
+            // Countdown replacements for the two per-tick `%` tests below. Both fire on exactly
+            // the same ticks as the modulo they replace (`t % k == 0` for t = 0, k, 2k, ...);
+            // they only avoid an integer division on every simulated tick. `evalPeriod <= 0`
+            // keeps the original expression so that its ArithmeticException is preserved.
+            val evalCounted = proxy && evalPeriod > 0
+            var evalCd = evalPeriod
             while (t < total) {
                 var mySrc = -1
                 var myDst = -1
                 var myNum = 0.0
                 if (t < geneTicks) {
-                    if (t % macroTicks == 0) {
+                    if (macroEvery1 || t % macroTicks == 0) {
                         if (decodeGene(s, me, g, gene)) {
                             mySrc = decSrc; myDst = decDst; myNum = decNum
                         }
@@ -2336,7 +2368,12 @@ class RheaAgent(
                 }
                 s.stepAs(me, mySrc, myDst, myNum, os, od, on)
                 t++
-                if (proxy && (t % evalPeriod == 0 || t == total)) {
+                val doEval = if (evalCounted) {
+                    if (--evalCd == 0) { evalCd = evalPeriod; true } else t == total
+                } else {
+                    proxy && (t % evalPeriod == 0 || t == total)
+                }
+                if (doEval) {
                     val e = evalPos(s)
                     value += w * (e - prev)
                     prev = e
@@ -2348,11 +2385,10 @@ class RheaAgent(
                     if (canAbort && System.nanoTime() > hardDeadlineNanos) return -Double.MAX_VALUE
                 }
                 if (s.isTerminal()) {
-                    var hasMe = false
-                    var hasOpp = false
-                    for (i in 0 until s.n) {
-                        if (s.owner[i] == me) hasMe = true else if (s.owner[i] == opp) hasOpp = true
-                    }
+                    // Same two booleans the scan used to produce, read off FastSim's incrementally
+                    // maintained ownership counts instead of rescanning every planet.
+                    val hasMe = s.planetCountFast(me) > 0
+                    val hasOpp = s.planetCountFast(opp) > 0
                     // `isTerminal` is also true at the tick limit, where both sides may survive;
                     // that case scores nothing here, exactly as it always has.
                     val sgn = if (!hasOpp && hasMe) 1.0 else if (!hasMe) -1.0 else 0.0

@@ -66,6 +66,17 @@ class FastSim(gs: GameState, val params: GameParams) {
     /** ticks between launching at i and arriving at j (0 means "arrives on the launch tick") */
     val arriveTicks = IntArray(n * n)
 
+    /**
+     * `arriveTicks[k] + 8.0` and `growth[i] * 1000.0 + 1.0`, precomputed.
+     *
+     * Both appear inside the per-candidate target-ranking expression
+     * `(growth * 1000 + 1) / ((defence + 2) * (ticks + 8))`, and both are functions of the map
+     * alone, so a rollout recomputes them tens of thousands of times per move for no reason.
+     * Same operands in the same order, so the doubles are bit-identical to the inline form.
+     */
+    val arriveTicksPlus8 = DoubleArray(n * n)
+    val growthScore = DoubleArray(n)
+
     // ---- dynamic state -------------------------------------------------------
     val owner = IntArray(n)
     val ships = DoubleArray(n)
@@ -86,6 +97,31 @@ class FastSim(gs: GameState, val params: GameParams) {
     private val pendDirty = BooleanArray(n)
     private val dirtyList = IntArray(n)
 
+    /**
+     * Number of planets currently owned by P1 / P2, maintained incrementally.
+     *
+     * `owner` is only ever written in three places - [loadState], [restore] and the combat
+     * pass of [step] - so keeping the two counts up to date costs nothing on the hot path
+     * (a flip is rare and already branches) and makes [isTerminal] O(1) instead of an O(n)
+     * scan on every simulated tick. Purely bookkeeping: no arithmetic, no ordering and no
+     * RNG consumption differs from the scan it replaces.
+     */
+    private var cnt1 = 0
+    private var cnt2 = 0
+
+    /**
+     * The indices of the planets that are NOT neutral, and how many there are.
+     *
+     * A planet's owner is only ever set to P1 or P2 - nothing in this engine ever hands a
+     * planet back to NEUTRAL - so once a planet leaves the neutral pool it stays out of it,
+     * and this list only ever grows within a game. That makes the per-tick growth pass a flat
+     * walk over the owned planets instead of an owner test on all `n`, which is the hottest
+     * loop in the whole search. Ordering is irrelevant: each planet's growth update depends
+     * only on that planet, so the doubles produced are bit-identical to the index-order scan.
+     */
+    private val ownedIdx = IntArray(n)
+    private var nOwned = 0
+
     init {
         val speed = params.transporterSpeed
         for (i in 0 until n) {
@@ -94,6 +130,7 @@ class FastSim(gs: GameState, val params: GameParams) {
             posY[i] = p.position.y
             radius[i] = p.radius
             growth[i] = p.growthRate
+            growthScore[i] = p.growthRate * 1000.0 + 1.0
         }
         for (i in 0 until n) {
             for (j in 0 until n) {
@@ -109,7 +146,9 @@ class FastSim(gs: GameState, val params: GameParams) {
                     vx = (dx * inv) * speed
                     vy = (dy * inv) * speed
                 }
-                arriveTicks[i * n + j] = ticksToArrive(posX[i], posY[i], vx, vy, j, m)
+                val at = ticksToArrive(posX[i], posY[i], vx, vy, j, m)
+                arriveTicks[i * n + j] = at
+                arriveTicksPlus8[i * n + j] = at + 8.0
             }
         }
         loadState(gs)
@@ -139,9 +178,17 @@ class FastSim(gs: GameState, val params: GameParams) {
     /** Copies the mutable part of a [GameState] into this sim. Static map data must already match. */
     fun loadState(gs: GameState) {
         tick = gs.gameTick
+        var c1 = 0
+        var c2 = 0
+        var no = 0
         for (i in 0 until n) {
             val p = gs.planets[i]
-            owner[i] = playerCode(p.owner)
+            val oc = playerCode(p.owner)
+            owner[i] = oc
+            if (oc != NEUTRAL) {
+                ownedIdx[no++] = i
+                if (oc == P1) c1++ else c2++
+            }
             ships[i] = p.nShips
             val t = p.transporter
             if (t == null) {
@@ -163,6 +210,9 @@ class FastSim(gs: GameState, val params: GameParams) {
             pend2[i] = 0.0
             pendDirty[i] = false
         }
+        cnt1 = c1
+        cnt2 = c2
+        nOwned = no
     }
 
     // ---- snapshots for rollouts ---------------------------------------------
@@ -175,6 +225,11 @@ class FastSim(gs: GameState, val params: GameParams) {
         val tShips = DoubleArray(n)
         val tRemain = IntArray(n)
         var tick = 0
+        /** planet counts and owned-planet index list that go with [owner]; see FastSim.cnt1 */
+        var cnt1 = 0
+        var cnt2 = 0
+        val ownedIdx = IntArray(n)
+        var nOwned = 0
     }
 
     fun newSnapshot() = Snapshot(n)
@@ -187,6 +242,10 @@ class FastSim(gs: GameState, val params: GameParams) {
         System.arraycopy(tShips, 0, s.tShips, 0, n)
         System.arraycopy(tRemain, 0, s.tRemain, 0, n)
         s.tick = tick
+        s.cnt1 = cnt1
+        s.cnt2 = cnt2
+        System.arraycopy(ownedIdx, 0, s.ownedIdx, 0, nOwned)
+        s.nOwned = nOwned
     }
 
     fun restore(s: Snapshot) {
@@ -197,6 +256,10 @@ class FastSim(gs: GameState, val params: GameParams) {
         System.arraycopy(s.tShips, 0, tShips, 0, n)
         System.arraycopy(s.tRemain, 0, tRemain, 0, n)
         tick = s.tick
+        cnt1 = s.cnt1
+        cnt2 = s.cnt2
+        System.arraycopy(s.ownedIdx, 0, ownedIdx, 0, s.nOwned)
+        nOwned = s.nOwned
     }
 
     // ---- the forward model ---------------------------------------------------
@@ -228,37 +291,48 @@ class FastSim(gs: GameState, val params: GameParams) {
         }
 
         // --- updatePlanets ---
-        for (i in 0 until n) {
-            val o = owner[i]
-            if (o == NEUTRAL) {
-                if (pendDirty[i]) {
-                    val incoming = pend1[i] - pend2[i]
-                    var s = ships[i] - abs(incoming)
-                    if (s < 0) {
-                        owner[i] = if (incoming > 0) P1 else P2
-                        s = -s
-                    }
-                    ships[i] = s
-                }
-            } else {
-                var s = ships[i] + growth[i]
-                if (pendDirty[i]) {
-                    s += if (o == P1) pend1[i] - pend2[i] else pend2[i] - pend1[i]
-                    if (s < 0) {
-                        owner[i] = 3 - o
-                        s = -s
-                    }
-                }
-                ships[i] = s
-            }
+        //
+        // Split into "growth for everyone" + "combat on the handful of planets that actually
+        // received a fleet". Planets are independent of each other here, and for a planet that
+        // did receive ships the two passes evaluate exactly the reference sequence
+        // `s = ships + growth; s = s + net; ships = s`, so every double is bit-identical to the
+        // single fused loop this replaces. What it buys: the O(n) pass loses both the owner test
+        // and the `pendDirty` test, and ownership changes are localised to the combat pass, which
+        // is what lets [cnt1] / [ownedIdx] be maintained incrementally.
+        var no = nOwned
+        for (k in 0 until no) {
+            val i = ownedIdx[k]
+            ships[i] = ships[i] + growth[i]
         }
 
         for (k in 0 until nDirty) {
             val d = dirtyList[k]
+            val o = owner[d]
+            if (o == NEUTRAL) {
+                val incoming = pend1[d] - pend2[d]
+                var s = ships[d] - abs(incoming)
+                if (s < 0) {
+                    val w = if (incoming > 0) P1 else P2
+                    owner[d] = w
+                    if (w == P1) cnt1++ else cnt2++
+                    ownedIdx[no++] = d
+                    s = -s
+                }
+                ships[d] = s
+            } else {
+                var s = ships[d] + (if (o == P1) pend1[d] - pend2[d] else pend2[d] - pend1[d])
+                if (s < 0) {
+                    owner[d] = 3 - o
+                    if (o == P1) { cnt1--; cnt2++ } else { cnt2--; cnt1++ }
+                    s = -s
+                }
+                ships[d] = s
+            }
             pendDirty[d] = false
             pend1[d] = 0.0
             pend2[d] = 0.0
         }
+        nOwned = no
         tick++
     }
 
@@ -285,14 +359,11 @@ class FastSim(gs: GameState, val params: GameParams) {
 
     fun isTerminal(): Boolean {
         if (tick > params.maxTicks) return true
-        var has1 = false
-        var has2 = false
-        for (i in 0 until n) {
-            val o = owner[i]
-            if (o == P1) has1 = true else if (o == P2) has2 = true
-        }
-        return !has1 || !has2
+        return cnt1 == 0 || cnt2 == 0
     }
+
+    /** Planets owned by [p], maintained incrementally (same value as [planetCount]). */
+    fun planetCountFast(p: Int): Int = if (p == P1) cnt1 else if (p == P2) cnt2 else n - cnt1 - cnt2
 
     // ---- scoring helpers -----------------------------------------------------
 

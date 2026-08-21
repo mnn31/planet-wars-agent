@@ -67,4 +67,13 @@ ENV AGENT_BUDGET_MS=35
 ENV AGENT_LEAGUE_BUDGET_MS=150
 ENV AGENT_RAMP_AFTER_GAMES=12
 ENV AGENT_QUAL_MAX_TICKS=2000
-ENTRYPOINT ["java", "-cp", "app.jar", "ours.server.ServerMainKt"]
+# JVM flags, measured on the serving path (see ONIX_RELEASE.md):
+#   -XX:+UseParallelGC    the search allocates almost nothing per rollout, so the
+#                         throughput collector's cheaper write barriers beat G1's
+#                         concurrent machinery; G1's default pause targets buy us
+#                         nothing at a 35ms move budget.
+#   -XX:FreqInlineSize=600 the rollout inner loop (decodeGene -> stepAs -> step)
+#                         is one deep chain of small hot methods that exceeds the
+#                         default 325-byte frequent-inline threshold, so the chain
+#                         was being cut mid-rollout.
+ENTRYPOINT ["java", "-XX:+UseParallelGC", "-XX:FreqInlineSize=600", "-cp", "app.jar", "ours.server.ServerMainKt"]
