@@ -190,3 +190,11 @@ sessions.**
 
 New parameters in `RheaAgent`, all measured, all **defaulting off**, none shipped: `slotW`,
 `slotMode`, `evac`, `evacMode`, `reinforceSize`, `anytime`, `anytimeCapFraction`.
+
+## Shipped entries (CoG 2026 sprint, appended 2026-08-21)
+
+| Name | Commit | Issue | Notes |
+|---|---|---|---|
+| onix | 39d1f88 | #182 | bit-identical rollout speedups + served-path JVM flags |
+| mega-heracross | dbf7d66 | #184 | distilled-policy agent (AGENT_IMPL switch), 2.1 ms/move |
+| beldum | 2b51d65 | #185 | forward staging + home/contest guards on served path; gate 79.2/85.8 @1200, 85.0/93.3/80.8 @4800; necro 93.3, pool 80-0; qualifier AVG=100 |
