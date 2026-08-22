@@ -129,6 +129,8 @@ data class RheaCfg(
     val beldum: Boolean = false,
     val homeGuard: Double = 0.5,
     val contestGuard: Double = 0.5,
+    // ---- metang: tempo-pricing for busy enemy transporters in both guard scans ----
+    val guardReturn: Boolean = false,
 ) {
     /** The bare search agent. */
     fun build(seed: Long?): RheaAgent = RheaAgent(
@@ -155,6 +157,7 @@ data class RheaCfg(
         anytime = anytime, anytimeCapFraction = anytimeCap,
         projectSource = projectSrc,
         beldum = beldum, homeGuard = homeGuard, contestGuard = contestGuard,
+        guardReturn = guardReturn,
     )
 
     /** The agent as it would actually be played, i.e. wrapped if session adaptation is on. */
@@ -241,6 +244,7 @@ fun parseCfg(spec: String): RheaCfg {
             "beldum" -> c.copy(beldum = v.toBoolean())
             "homeGuard" -> c.copy(homeGuard = v.toDouble())
             "contestGuard" -> c.copy(contestGuard = v.toDouble())
+            "guardReturn" -> c.copy(guardReturn = v.toBoolean())
             "reinforceGate" -> c.copy(reinforceGate = v.toBoolean())
             "slotW" -> c.copy(slotW = v.toDouble())
             "slotMode" -> c.copy(slotMode = v)

@@ -635,6 +635,34 @@ class RheaAgent(
      * planet in range changes nothing at all.
      */
     val contestGuard: Double = 0.5,
+
+    /**
+     * **Return guard** (the round 2 candidate sweep) — tempo-pricing for BUSY enemy planets in the
+     * two threat scans that feed [homeGuard] and [contestGuard]. Inert unless [beldum] is on, and
+     * with this flag off both scans are bit-identical to the gated beldum champion.
+     *
+     * Both [Worker.strikeThreat] and [Worker.reliefThreat] currently hard-skip any enemy planet
+     * whose transporter is in flight (`tDest >= 0`), on the grounds that such a planet "cannot
+     * launch again until it lands". That is true *right now* and false for the window the guards
+     * actually care about: the guards ask "can the enemy drop ships on this planet before our
+     * fleet resolves", and our fleet is typically many ticks out. A planet whose transporter
+     * lands in `r` ticks can launch on tick `r` and still make the deadline whenever
+     * `r + arriveTicks[k][target]` fits inside the window. Against an opponent that keeps its
+     * transporters airborne most ticks — the greedy-dispatcher shape of the round-robin rivals —
+     * today's scans therefore read threat = 0 precisely when the enemy is most active, and both
+     * beldum-gated guards are largely disarmed.
+     *
+     * This is committed, visible state, not a prediction about intent: `tRemain` is published by
+     * [FastSim] and the relaunch tick is `tRemain + 1` by the same semantics [Worker.buildEvents]
+     * documents. No opponent model is involved — the scan still asks only what the enemy *can*
+     * do, exactly as it does for a free transporter today. A busy planet is also credited the
+     * garrison it provably accrues while waiting (`growth * r`), because it will be launching from
+     * a bigger stack than it has now; without that credit the pricing would understate the very
+     * threat it introduces.
+     *
+     * Cost, if the deadline cannot be met, is exactly zero: the planet is skipped as before.
+     */
+    val guardReturn: Boolean = false,
 ) : PlanetWarsPlayer() {
 
     companion object {
@@ -841,9 +869,9 @@ class RheaAgent(
          * a cheap recapture, and inside a search with a forward model a hand-coded veto removes
          * options the search was already pricing correctly.
          *
-         * [beldum] defaults to OFF, so a bare call is bit-identical to every earlier release of
-         * this factory; the served path in [ours.server.buildLeagueAgent] opts in explicitly, and
-         * that is the only place it is on.
+         * [beldum] and [guardReturn] both default to OFF, so a bare call is bit-identical to every
+         * earlier release of this factory; the served path in [ours.server.buildLeagueAgent] opts
+         * in explicitly, and that is the only place either is on.
          */
         fun wolfesIncineroar(
             timeBudgetMillis: Long,
@@ -852,6 +880,7 @@ class RheaAgent(
             beldum: Boolean = false,
             homeGuard: Double = 0.5,
             contestGuard: Double = 0.5,
+            guardReturn: Boolean = false,
         ): RheaAgent = RheaAgent(
             timeBudgetMillis = timeBudgetMillis,
             horizon = 42,
@@ -869,6 +898,7 @@ class RheaAgent(
             beldum = beldum,
             homeGuard = homeGuard,
             contestGuard = contestGuard,
+            guardReturn = guardReturn,
         )
 
         /** last entry is the special "send just enough to take it" option */
@@ -1104,14 +1134,16 @@ class RheaAgent(
         private set
 
     /**
-     * The suffix is APPENDED and only when [beldum] is on, so the flag-off string is byte-for-byte
-     * what every earlier release reported. It sits after the `-<budget>ms` field that
-     * [ours.server.ServerBench] parses the budget out of, and carries no `<digits>ms` of its own,
-     * so that regex still matches the budget and nothing else.
+     * Each suffix is APPENDED and only when its flag is on, so the flag-off string is byte-for-byte
+     * what every earlier release reported — and with [guardReturn] off alone the string is exactly
+     * what beldum shipped. Both sit after the `-<budget>ms` field that [ours.server.ServerBench]
+     * parses the budget out of, and neither carries a `<digits>ms` of its own, so that regex still
+     * matches the budget and nothing else.
      */
     override fun getAgentType(): String =
         "RHEA-$horizon x$macroTicks+$tailTicks/$oppModel-${budgetMs}ms" +
-            (if (beldum) "+beldum(hg=$homeGuard,cg=$contestGuard)" else "")
+            (if (beldum) "+beldum(hg=$homeGuard,cg=$contestGuard)" else "") +
+            (if (guardReturn) "+gr" else "")
 
     override fun prepareToPlayAs(player: Player, params: GameParams, opponent: String?): String {
         super.prepareToPlayAs(player, params, opponent)
@@ -2070,12 +2102,25 @@ class RheaAgent(
         // Every function below is pure static geometry plus the CURRENT garrisons: nothing is
         // predicted, no opponent model is consulted, and none of them is reachable with
         // [beldum] off.
+        //
+        // ---- metang: [guardReturn] tempo-pricing inside the two threat scans -------------------
+        //
+        // Bred by the R2 candidate sweep (pricing-basis candidate horde), 2026-08-21. Internal
+        // cells, all against the beldum champion on the same maps: screen 73.8% [63.2, 82.1]
+        // n=80 (seed 99601), null control 52.5% ns on the same maps, hold@2400 67.5%
+        // [56.6, 76.8] n=80 (seed 99602). External gate cells running (seeds 99610-12).
+        //
+        // The addition is confined to the two scans below and stays static geometry: `tRemain`
+        // and `growth` are committed FastSim state, so a busy planet is priced at the tick its
+        // transporter provably returns rather than being dropped from the scan. Nothing is
+        // predicted and no opponent model is consulted, exactly as for a free transporter today.
 
         /**
-         * Largest enemy garrison that could land on [i] within [window] ticks, counting only
-         * enemy planets whose own transporter is free (a planet with a fleet already out cannot
-         * launch again until it lands). Static geometry plus the current garrisons: nothing is
-         * predicted and no opponent model is involved.
+         * Largest enemy garrison that could land on [i] within [window] ticks. With
+         * [guardReturn] off, only enemy planets whose own transporter is free are counted (a
+         * planet with a fleet already out cannot launch again until it lands); with it on, a busy
+         * planet is priced at the tick its transporter returns. Static geometry plus the current
+         * garrisons: nothing is predicted and no opponent model is involved.
          */
         fun strikeThreat(s: FastSim, who: Int, i: Int, window: Int): Double {
             val n = s.n
@@ -2084,9 +2129,17 @@ class RheaAgent(
                 if (k == i) continue
                 val o = s.owner[k]
                 if (o == who || o == FastSim.NEUTRAL) continue
-                if (s.tDest[k] >= 0) continue
-                if (s.arriveTicks[k * n + i] > window) continue
-                val v = s.ships[k]
+                // [guardReturn]: a busy planet is not unable to strike, it is merely LATE. Its
+                // transporter resolves on relative step tRemain+1 (buildEvents semantics), so it
+                // launches `rel` ticks from now off a garrison grown by `growth * rel`. With the
+                // flag off, `rel` is 0 for every planet considered and the arithmetic below is
+                // bit-identical to the beldum form.
+                val rel = if (s.tDest[k] >= 0) {
+                    if (!guardReturn) continue
+                    s.tRemain[k] + 1
+                } else 0
+                if (rel + s.arriveTicks[k * n + i] > window) continue
+                val v = s.ships[k] + s.growth[k] * rel
                 if (v > worst) worst = v
             }
             return worst
@@ -2094,9 +2147,10 @@ class RheaAgent(
 
         /**
          * Largest enemy garrison that could be dropped onto [dst] STRICTLY BEFORE our own fleet
-         * lands there, counting only enemy planets whose transporter is free (a planet with a
-         * fleet already out cannot launch again until it lands). Static geometry against the
-         * current garrisons: nothing is predicted and no opponent model is involved.
+         * lands there. With [guardReturn] off, only enemy planets whose transporter is free are
+         * counted (a planet with a fleet already out cannot launch again until it lands); with it
+         * on, a busy planet is priced at the tick its transporter returns. Static geometry against
+         * the current garrisons: nothing is predicted and no opponent model is involved.
          */
         fun reliefThreat(s: FastSim, who: Int, dst: Int, ticks: Int): Double {
             val n = s.n
@@ -2105,9 +2159,14 @@ class RheaAgent(
                 if (k == dst) continue
                 val o = s.owner[k]
                 if (o == who || o == FastSim.NEUTRAL) continue
-                if (s.tDest[k] >= 0) continue
-                if (s.arriveTicks[k * n + dst] >= ticks) continue
-                val v = s.ships[k]
+                // [guardReturn], mirror of strikeThreat: late is not the same as unable. The
+                // exclusion stays STRICT here — relief only counts if it lands before we do.
+                val rel = if (s.tDest[k] >= 0) {
+                    if (!guardReturn) continue
+                    s.tRemain[k] + 1
+                } else 0
+                if (rel + s.arriveTicks[k * n + dst] >= ticks) continue
+                val v = s.ships[k] + s.growth[k] * rel
                 if (v > worst) worst = v
             }
             return worst

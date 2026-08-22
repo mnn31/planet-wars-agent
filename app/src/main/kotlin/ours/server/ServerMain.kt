@@ -43,8 +43,16 @@ private fun searchEpochs(): Int = envInt("AGENT_EPOCHS", 1)
  * guard fractions are the values the external gate ran: 79.2% / 85.8% over the champion at
  * fixed=1200 on two machines, 85.0% [77.5, 90.3] at fixed=4800.
  *
+ * **guardReturn** (metang) is on HERE and nowhere else, on exactly the same terms: it defaults to
+ * false in [RheaAgent] and in [RheaAgent.wolfesIncineroar], and it is inert unless `beldum` is on,
+ * which it only is at this call site. It re-prices a BUSY enemy planet in the two guard threat
+ * scans at the tick its transporter provably returns, instead of dropping it from the scan
+ * entirely. Internal cells vs the beldum champion: screen 73.8% [63.2, 82.1] n=80 (seed 99601),
+ * null control 52.5% ns on the same maps, hold@2400 67.5% [56.6, 76.8] n=80 (seed 99602).
+ *
  * Time management is deliberately untouched — beldum is the same search with different gene
- * decodes, so the qualifier/league split below is the one onix shipped.
+ * decodes and guardReturn only changes what those decodes price, so the qualifier/league split
+ * below is the one onix shipped.
  */
 fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
     inner = RheaAgent.wolfesIncineroar(
@@ -54,6 +62,7 @@ fun buildLeagueAgent(): PlanetWarsAgent = TwoPhaseRheaAgent(
         beldum = true,
         homeGuard = 0.5,
         contestGuard = 0.5,
+        guardReturn = true,
     ),
     qualifierBudgetMs = qualifierBudgetMs(),
     leagueBudgetMs = leagueBudgetMs(),
