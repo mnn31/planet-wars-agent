@@ -63,8 +63,8 @@ EXPOSE 8080
 #
 # All four are read at startup, so the same image can be re-tuned by changing the
 # container's environment rather than rebuilding.
-ENV AGENT_BUDGET_MS=35
-ENV AGENT_LEAGUE_BUDGET_MS=150
+ENV AGENT_BUDGET_MS=30
+ENV AGENT_LEAGUE_BUDGET_MS=185
 ENV AGENT_RAMP_AFTER_GAMES=12
 ENV AGENT_QUAL_MAX_TICKS=2000
 # JVM flags, measured on the serving path (see ONIX_RELEASE.md):
