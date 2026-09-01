@@ -1,0 +1,680 @@
+% ============================================================================
+%  Planet Wars, IEEE CoG 2026 results session
+%  Presenter: Manan Gupta
+%  Build:  pdflatex deck.tex   (twice, for the frame counter)
+%  Theme:  Madrid + rounded/shadow inner theme, default blue, default CM fonts.
+%  Figures: all TikZ, no external images.
+%  Data:   official league board snapshot 2026-09-01 15:52Z, 60 ranked entries,
+%          plus labnotes/SESSION_STATE.md (metagross ship #194; self-play null
+%          157/320; inversion table; the wall),
+%          labnotes/SHARED_NOTES.md, VERSIONS.md, docs/paper/paper.md (inert
+%          controls), labnotes/pod-backups/final-ab2/journal.jsonl (scatter_data.tex).
+% ============================================================================
+\documentclass[10pt,aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+% Madrid already pulls in the rounded inner theme, so requesting it again with
+% [shadow] is an option clash. Set the shadowed rounded blocks directly instead.
+\setbeamertemplate{blocks}[rounded][shadow=true]
+\setbeamertemplate{title page}[default][rounded=true,shadow=true]
+% default blue structure colour, default Computer Modern sans, navigation symbols kept.
+
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds,%
+                decorations.pathreplacing,decorations.markings}
+
+% ---- palette, harmonised with the theme's structure blue ---------------------
+\definecolor{ours}{RGB}{51,51,179}       % beamer structure blue: our RHEA lineage
+\definecolor{theirs}{RGB}{178,34,34}     % rival / neural self-play family
+\definecolor{neutral}{RGB}{125,125,125}
+\definecolor{good}{RGB}{0,110,55}
+\definecolor{bad}{RGB}{178,34,34}
+\definecolor{ink}{RGB}{25,25,35}
+\definecolor{faint}{RGB}{234,234,242}
+
+\renewcommand{\arraystretch}{1.18}
+
+% heat cell for the head-to-head matrix
+\newcommand{\hc}[1]{%
+  \ifnum#1>84 \cellcolor{ours!50}\textbf{#1}%
+  \else\ifnum#1>64 \cellcolor{ours!28}#1%
+  \else\ifnum#1>44 \cellcolor{ours!12}#1%
+  \else\ifnum#1>24 \cellcolor{theirs!12}#1%
+  \else \cellcolor{theirs!26}#1%
+  \fi\fi\fi\fi}
+
+% ---- title -------------------------------------------------------------------
+\title[Gated Evolution]{Gated Evolution in Planet Wars}
+\subtitle{A gated pipeline, and the one result the gate missed}
+\author[Gupta]{Manan Gupta\inst{1}}
+\institute[Planet Wars]{\inst{1}Planet Wars competition entry}
+\date[CoG 2026]{IEEE Conference on Games 2026, Madrid}
+
+\begin{document}
+
+\frame{\titlepage}
+
+% =============================================================================
+\section{Where we stand}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Where we stand: rank 2 of 60}
+\vspace{-0.2em}
+\begin{center}
+\begin{tikzpicture}[font=\small,scale=0.80,transform shape]
+  % column headers
+  \node[anchor=west,text=neutral,font=\scriptsize] at (9.15,0.62) {$\mu$};
+  \node[anchor=west,text=neutral,font=\scriptsize] at (10.25,0.62) {$\mu-3\sigma$};
+  \node[anchor=west,text=neutral,font=\scriptsize] at (11.75,0.62) {games};
+  % rows: index / rank / name / colour / mu / mu-3sigma / matches
+  \foreach \r/\n/\name/\c/\mu/\ms/\g in {
+      0/1/tail-small/neutral/48.168/46.416/680,
+      1/2/metang/ours/46.364/44.774/1020,
+      2/3/tail-warm-start/neutral/45.327/43.799/500,
+      3/4/beldum/ours/43.010/41.481/1020,
+      4/5/tail-test/neutral/42.600/41.102/480,
+      5/6/anti-2-lite/neutral/39.900/38.290/620,
+      6/7/onix/ours/39.586/38.145/900,
+      7/8/metagross/ours/39.289/37.889/620,
+      8/9/wolfes-incineroar/ours/39.303/37.854/2580,
+      9/10/mega-heracross/ours/39.272/37.802/920,
+      10/11/anti-2/neutral/39.244/37.772/900}{
+    \fill[\c!16,rounded corners=2pt] (3.5,-\r*0.5) rectangle ({3.5+(\ms-35)*0.45},-\r*0.5+0.36);
+    \node[anchor=west,text=\c,font=\scriptsize] at (0.0,-\r*0.5+0.18) {\textbf{\n}};
+    \node[anchor=west,text=ink,font=\scriptsize] at (0.55,-\r*0.5+0.18) {\name};
+    \node[anchor=west,text=ink,font=\scriptsize] at (9.15,-\r*0.5+0.18) {\mu};
+    \node[anchor=west,text=ink,font=\scriptsize] at (10.25,-\r*0.5+0.18) {\ms};
+    \node[anchor=west,text=neutral,font=\scriptsize] at (11.75,-\r*0.5+0.18) {\g};}
+  % our leading entry, drawn brighter on top of rank 2
+  \fill[ours!36,rounded corners=2pt] (3.5,-0.5) rectangle ({3.5+(44.774-35)*0.45},-0.14);
+  \node[anchor=west,text=ours,font=\scriptsize] at (0.0,-0.32) {\textbf{2}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (0.55,-0.32) {\textbf{metang}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (9.15,-0.32) {\textbf{46.364}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (10.25,-0.32) {\textbf{44.774}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (11.75,-0.32) {\textbf{1020}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (12.9,-0.32) {ours};
+  % legend
+  \node[anchor=west,text=neutral,font=\scriptsize] at (0.0,-5.72)
+    {\textcolor{ours}{$\blacksquare$}~our RHEA lineage\quad bar length is $\mu-3\sigma$, the ranked quantity};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.2em}
+{\footnotesize Official league board, \textbf{2026-09-01 15:52Z}. TrueSkill, ranked by $\mu-3\sigma$.
+\textbf{metang} is our leading entry at rank~2. Our lineage holds \textbf{11 of the 60 ranked entries}:
+ranks 2, 4, 7, 8, 9, 10, 12, 13, 18, 22 and 32. The league was still running at this snapshot.}
+\end{frame}
+
+% =============================================================================
+\section{The game}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Planet Wars in one picture}
+\vspace{-0.6em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.84,transform shape]
+  \node[circle,draw=ours,fill=ours!18,line width=1pt,minimum size=1.0cm] (a) at (0,0) {\textbf{34}};
+  \node[circle,draw=ours,fill=ours!18,line width=1pt,minimum size=0.72cm] (b) at (1.6,2.0) {\textbf{9}};
+  \node[circle,draw=neutral,fill=neutral!12,line width=1pt,minimum size=0.85cm] (c) at (4.2,1.5) {\textbf{18}};
+  \node[circle,draw=neutral,fill=neutral!12,line width=1pt,minimum size=0.62cm] (d) at (4.0,-1.4) {\textbf{6}};
+  \node[circle,draw=theirs,fill=theirs!16,line width=1pt,minimum size=1.0cm] (e) at (8.0,0.2) {\textbf{31}};
+  \node[circle,draw=theirs,fill=theirs!16,line width=1pt,minimum size=0.72cm] (f) at (6.6,2.3) {\textbf{11}};
+
+  \node[text=neutral,font=\tiny] at (0,-0.82)   {growth $0.10$/tick};
+  \node[text=neutral,font=\tiny] at (4.2,2.32)  {growth $0.09$/tick};
+  \node[text=neutral,font=\tiny] at (4.0,-2.10) {growth $0.04$/tick};
+
+  \draw[-{Stealth[length=3mm]},ours,line width=1.3pt] (a) --
+    node[above,sloped,text=ours,font=\tiny]{\textbf{20 ships}}
+    node[below,sloped,text=ours,font=\tiny]{arrives $t{+}7$} (c);
+  \draw[-{Stealth[length=3mm]},theirs,line width=1.3pt] (e) --
+    node[above,sloped,text=theirs,font=\tiny]{\textbf{14 ships}}
+    node[below,sloped,text=theirs,font=\tiny]{arrives $t{+}5$} (c);
+  \draw[-{Stealth[length=3mm]},theirs,line width=1.3pt,densely dashed] (f) --
+    node[above,sloped,text=theirs,font=\tiny]{6 ships} (d);
+
+  \node[circle,draw=ours,fill=ours!18,minimum size=0.26cm,inner sep=0pt] at (-1.5,2.35) {};
+  \node[anchor=west,text=neutral,font=\tiny] at (-1.32,2.35) {ours};
+  \node[circle,draw=theirs,fill=theirs!16,minimum size=0.26cm,inner sep=0pt] at (-1.5,2.0) {};
+  \node[anchor=west,text=neutral,font=\tiny] at (-1.32,2.0) {opponent};
+  \node[circle,draw=neutral,fill=neutral!12,minimum size=0.26cm,inner sep=0pt] at (-1.5,1.65) {};
+  \node[anchor=west,text=neutral,font=\tiny] at (-1.32,1.65) {neutral};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.5em}
+\begin{block}{Rules}
+{\footnotesize
+\begin{tabular}{@{}ll@{}}
+\textbf{Planets}   & carry a garrison and grow it every tick at a fixed rate. \\
+\textbf{Fleets}    & launch from a planet, fly 5 to 20 ticks, then fight on arrival. \\
+\textbf{Bandwidth} & one launch per planet per tick. Sending is the scarce resource. \\
+\textbf{Winner}    & the \emph{sign} of the final ship difference. Margin is discarded. \\
+\end{tabular}}
+\end{block}
+{\footnotesize\color{neutral} Maps are mirrored, so every edge is policy, not luck.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{How the agent thinks, each tick}
+\vspace{-0.7em}
+{\footnotesize The forward model runs over $10^{6}$ ticks per second. So we search the future instead of
+learning a policy. Roughly $8{,}000$ rollouts go into a single move.}
+\vspace{-0.1em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.9,transform shape,
+    st/.style={draw=ours,fill=ours!8,rounded corners=3pt,line width=0.8pt,align=center,
+               minimum width=2.1cm,minimum height=0.95cm,inner sep=3pt},
+    fl/.style={-{Stealth[length=2.4mm]},ink,line width=0.9pt}]
+  \node[st] (g) at (0,0)    {\textbf{1. Genome}\\{\tiny 42 genes, one}\\{\tiny macro-action each}};
+  \node[st] (d) at (2.85,0) {\textbf{2. Decode}\\{\tiny gene to a}\\{\tiny concrete launch}};
+  \node[st] (r) at (5.7,0)  {\textbf{3. Roll out}\\{\tiny simulate forward}\\{\tiny in FastSim}};
+  \node[st] (v) at (8.55,0) {\textbf{4. Score}\\{\tiny ship difference}\\{\tiny at the horizon}};
+  \node[st,fill=ours!20] (m) at (11.4,0) {\textbf{5. Mutate}\\{\tiny keep the best,}\\{\tiny perturb, repeat}};
+  \foreach \x/\y in {g/d,d/r,r/v,v/m}{\draw[fl] (\x) -- (\y);}
+  \draw[fl,ours] (m.south) -- ++(0,-0.5) -| (g.south);
+  \node[text=ours,font=\tiny] at (5.7,-0.95) {repeat until the move budget is spent};
+  \node[text=neutral,font=\tiny,align=center] at (8.55,-1.6)
+    {beyond the 42 searched ticks, a fixed 160-tick heuristic tail finishes the game};
+\end{tikzpicture}
+\end{center}
+\vspace{0.1em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.95,transform shape,
+    slot/.style={draw=ink,minimum width=0.7cm,minimum height=0.48cm,inner sep=0pt},
+    keep/.style={slot,fill=ours!16,draw=ours},
+    done/.style={slot,fill=neutral!22,draw=neutral,text=neutral},
+    fresh/.style={slot,fill=good!16,draw=good}]
+  \node[text=ink,font=\tiny,anchor=east] at (-0.5,0) {\textbf{tick $t$}};
+  \foreach \i/\v in {0/a_1,1/a_2,2/a_3,3/a_4,4/a_5}{\node[keep] at (\i*0.74,0) {$\v$};}
+  \node[slot,fill=faint,draw=neutral,text=neutral] at (5*0.74,0) {$\cdots$};
+  \node[text=ink,font=\tiny,anchor=east] at (-0.5,-0.7) {\textbf{tick $t{+}1$}};
+  \node[done] at (-0.02,-0.7) {$a_1$};
+  \foreach \i/\v in {1/a_2,2/a_3,3/a_4,4/a_5}{\node[keep] at (\i*0.74,-0.7) {$\v$};}
+  \node[fresh] at (5*0.74,-0.7) {$a_?$};
+  \node[anchor=west,text=ink,font=\tiny,align=left] at (4.5,-0.35)
+    {\textbf{Shift buffer:} execute the first gene, slide the plan left,\\
+     append one fresh gene. The surviving plan is the memory.};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.2em}
+{\footnotesize\color{neutral} Each gene decodes to (target planet, size fraction from a small grid). That pair is the entire action space.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{How the league ranks you: TrueSkill}
+\vspace{-0.3em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.9,transform shape]
+  \draw[neutral,line width=0.8pt] (0,0) -- (11.0,0);
+  \node[text=neutral,font=\tiny,below] at (5.5,-0.7) {skill};
+  \draw[theirs,line width=1.2pt,domain=0.6:7.4,samples=90,smooth]
+    plot (\x,{2.4*exp(-((\x-4.0)^2)/(2*1.15^2))});
+  \node[text=theirs,font=\tiny,anchor=east] at (3.3,2.05) {new agent: few games, \textbf{large} $\sigma$};
+  \draw[ours,line width=1.2pt,domain=4.7:9.3,samples=90,smooth]
+    plot (\x,{2.4*exp(-((\x-7.0)^2)/(2*0.42^2))});
+  \node[text=ours,font=\tiny,anchor=west] at (7.7,2.55) {settled agent: \textbf{small} $\sigma$};
+  \draw[theirs,densely dashed] (4.0,0) -- (4.0,2.4);
+  \node[text=theirs,font=\tiny,below] at (4.0,0) {$\mu$};
+  \draw[ours,densely dashed] (7.0,0) -- (7.0,2.4);
+  \node[text=ours,font=\tiny,below] at (7.0,0) {$\mu$};
+  \draw[ours,line width=1.1pt] (5.74,-0.2) -- (5.74,0.55);
+  \node[text=ours,font=\tiny,anchor=north] at (5.74,-0.22) {$\mu-3\sigma$};
+  \draw[theirs,line width=1.1pt] (0.55,-0.2) -- (0.55,0.55);
+  \node[text=theirs,font=\tiny,anchor=north] at (0.55,-0.22) {$\mu-3\sigma$};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.2em}
+\begin{block}{Definitions}
+{\footnotesize
+\begin{tabular}{@{}ll@{}}
+$\mu$          & the rating system's current best guess at an agent's skill. \\
+$\sigma$       & how uncertain that guess is. It shrinks as the agent plays more games. \\
+$\mu-3\sigma$  & the \textbf{conservative} estimate, and the quantity the league ranks by. \\
+\end{tabular}}
+\end{block}
+{\footnotesize\color{neutral} A strong debut with a large $\sigma$ therefore ranks below a slightly weaker but settled agent.
+On the board, metagross sits above wolfes-incineroar on a lower $\mu$, because $\mu-3\sigma$ is 37.889 against 37.854.}
+\end{frame}
+
+% =============================================================================
+\section{The climb}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The climb: nine generations, one pattern}
+\vspace{-0.5em}
+\begin{center}
+\begin{tikzpicture}[font=\tiny,scale=0.80,transform shape,
+    lstep/.style={draw=ours,fill=ours!12,line width=0.9pt,minimum width=1.12cm,
+                  minimum height=0.42cm,inner sep=1pt}]
+  \foreach \i/\name/\mech in {
+      0/litten/{},
+      1/torracat/{reinforce},
+      2/incineroar/{horizon 42},
+      3/incineroar-Z/{\textbf{sizeFloor}},
+      4/masked-royal/{\textbf{squash}},
+      5/wolfes/{\textbf{projectDef}},
+      6/onix/{speed only},
+      7/beldum/{\textbf{staging, guards}},
+      8/metang/{\textbf{guardReturn}}}{
+    \node[lstep] (s\i) at (\i*1.28, \i*0.40) {\name};
+    \node[text=neutral,font=\tiny,anchor=south] at (\i*1.28, \i*0.40+0.28) {\mech};}
+  \node[text=neutral,font=\tiny,anchor=north] at (0,-0.30) {RHEA + FastSim};
+  % the tenth step: metagross, the budget change
+  \node[lstep,fill=neutral!14,draw=neutral] (s9) at (9*1.28, 9*0.40) {\textbf{metagross}};
+  \node[text=neutral,font=\tiny,anchor=south] at (9*1.28, 9*0.40+0.28) {\textbf{budget, not search}};
+  \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,7}{
+    \draw[ours,line width=0.8pt] (s\i.east) -- (\j*1.28-0.56, \i*0.40) -- (s\j.south west);}
+  \draw[neutral,line width=0.9pt,densely dashed] (s8.east) -- (9*1.28-0.56, 8*0.40) -- (s9.south west);
+\end{tikzpicture}
+\end{center}
+\vspace{0.2em}
+\begin{exampleblock}{The pattern}
+{\footnotesize Every accepted change changed \alert{how the board is priced}. None changed the search algorithm,
+and none added a new action to the vocabulary. metang is where that pattern ran out.
+The tenth step is not a new idea. It is metang given more time per move, and it is the rest of this talk.}
+\end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Two defects, two numbers}
+\vspace{0.4em}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.48\textwidth}
+\begin{center}{\Huge\color{ours}\textbf{49.5\%}}\end{center}
+\vspace{0.2em}
+\begin{block}{Fleets that could not win}
+{\footnotesize Four of the five size genes computed the fleet as a fraction of the \emph{source} and never
+looked at the target. 48 to 51\% of arriving fleets were repelled.\\[0.3em]
+$\Rightarrow$ \textbf{sizeFloor}: never launch below defence at arrival.}
+\end{block}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{center}{\Huge\color{ours}\textbf{1609}}\end{center}
+\vspace{0.2em}
+\begin{block}{Mean absolute evaluation}
+{\footnotesize The league scores only the \emph{sign} of the result, but the evaluation was linear in margin,
+so the search bought the 1600th point of a decided lead at the rate of the 4th point of a close one.\\[0.3em]
+$\Rightarrow$ \textbf{squash}: $S\tanh(e/S)$.}
+\end{block}
+\end{column}
+\end{columns}
+\vspace{0.5em}
+{\footnotesize\color{neutral} Both were found by reading counters off the running agent, not by tuning. Both are defects in what a gene decodes to.}
+\end{frame}
+
+% =============================================================================
+\section{The ruler}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Why a 40-game screen is not evidence}
+\vspace{-0.4em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.9,transform shape]
+  % binomial pmf, n=40, p=0.5. Body bars.
+  \foreach \x/\y in {
+      0.000/0.002, 0.417/0.006, 0.833/0.020, 1.250/0.054, 1.667/0.130, 2.083/0.279,
+      2.500/0.529, 2.917/0.896, 3.333/1.355, 3.750/1.833, 4.167/2.222, 4.583/2.424,
+      5.000/2.424, 5.417/2.180, 5.833/1.766, 6.250/1.288, 6.667/0.847, 7.083/0.502}{
+    \fill[ours!30] (\x-0.17,0) rectangle (\x+0.17,\y);}
+  % Tail: 26 wins or more out of 40, i.e. 65% or better.
+  \foreach \x/\y in {
+      7.500/0.268, 7.917/0.129, 8.333/0.056, 8.750/0.022, 9.167/0.008,
+      9.583/0.002, 10.000/0.001}{
+    \fill[bad!65] (\x-0.17,0) rectangle (\x+0.17,\y);}
+
+  \draw[neutral,line width=0.8pt] (-0.4,0) -- (10.6,0);
+  \foreach \x/\l in {0.000/20\%, 2.500/35\%, 5.000/50\%, 7.500/65\%, 10.000/80\%}{
+    \draw[neutral] (\x,-0.1) -- (\x,0.1);
+    \node[text=neutral,font=\tiny,below] at (\x,-0.1) {\l};}
+  \node[text=neutral,font=\tiny,below] at (5.0,-0.55)
+    {win rate observed over 40 games, when the two agents are \textbf{genuinely equal}};
+  \draw[bad,line width=1.1pt,densely dashed] (7.32,-0.15) -- (7.32,2.85);
+  \node[text=bad,font=\tiny,anchor=west] at (7.45,2.7) {\textbf{our screen bar: 65\%}};
+  \node[anchor=west,text=ink,font=\scriptsize,align=left] at (0.1,2.45)
+    {A coin-flip pair still clears 65\%\\\textbf{4.0\% of the time}, or 1 run in 25.};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.2em}
+\begin{alertblock}{The arithmetic that forces a second stage}
+{\footnotesize We ran \textbf{388} screens. Noise alone would be expected to produce \textbf{15.7} passes at this bar.
+We observed \textbf{8}.}
+\end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The instrument, calibrated}
+\vspace{-0.2em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.92,transform shape]
+  % axis, win rate 24% to 74%, scale 0.224 units per point
+  \draw[neutral,line width=0.8pt] (0,0) -- (11.4,0);
+  \foreach \w in {30,40,50,60,70}{
+    \pgfmathsetmacro\xx{(\w-24)*0.224}
+    \draw[neutral] (\xx,-0.1) -- (\xx,0.1);
+    \node[text=neutral,font=\tiny,below] at (\xx,-0.1) {\w\%};}
+  \node[text=neutral,font=\tiny,below] at (5.82,-0.52)
+    {win rate, an agent played against itself (no skill difference exists)};
+  % truth = 50%
+  \draw[good,line width=1pt,densely dashed] (5.824,-0.15) -- (5.824,3.62);
+  \node[text=good,font=\tiny,anchor=west] at (5.95,1.2) {truth $=50\%$};
+
+  % five inert controls at n=60, gray, stacked
+  \foreach \w/\lo/\hi/\y in {
+      36.7/25.6/49.3/1.7, 41.7/30.1/54.3/2.15, 53.3/40.9/65.4/2.6,
+      55.0/42.5/66.9/3.05, 61.7/49.0/72.9/3.5}{
+    \pgfmathsetmacro\cx{(\w-24)*0.224}
+    \pgfmathsetmacro\lx{(\lo-24)*0.224}
+    \pgfmathsetmacro\hx{(\hi-24)*0.224}
+    \draw[neutral,line width=1pt] (\lx,\y) -- (\hx,\y);
+    \fill[neutral] (\cx,\y) circle (1.9pt);}
+  % brace over the control centres, 25-point span
+  \pgfmathsetmacro\bl{(36.7-24)*0.224}
+  \pgfmathsetmacro\br{(61.7-24)*0.224}
+  \draw[decorate,decoration={brace,amplitude=4pt},neutral,line width=0.7pt] (\bl,3.72) -- (\br,3.72);
+  \node[text=neutral,font=\tiny,anchor=south] at ({(\bl+\br)/2},3.9)
+    {five $n{=}60$ controls: mean 49.7\%, \textbf{25-point spread}};
+
+  % the tight calibration point: 320 pooled games
+  \pgfmathsetmacro\ccx{(49.06-24)*0.224}
+  \pgfmathsetmacro\clx{(43.6-24)*0.224}
+  \pgfmathsetmacro\chx{(54.5-24)*0.224}
+  \draw[ours,line width=2.4pt] (\clx,0.72) -- (\chx,0.72);
+  \fill[ours] (\ccx,0.72) circle (3pt);
+  \node[anchor=west,text=ours,font=\scriptsize] at (\chx+0.15,0.72)
+    {\textbf{320 games: 49.06\%}};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.1em}
+\begin{exampleblock}{Pool the games and the ruler is trustworthy}
+{\footnotesize A single 60-game read is nearly useless: five provably-equal matchups scatter across 25 points.
+Pool \textbf{320} self-play games and the null lands at \textbf{49.06\%} (95\% CI [43.6, 54.5], $p=0.78$).
+The harness has no seat bias. That calibration is what lets every other number in this talk mean something.}
+\end{exampleblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The acceptance gate}
+\vspace{-0.5em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.95,transform shape,
+    gate/.style={draw=ours,line width=0.9pt,align=center,inner sep=4pt,rounded corners=2pt}]
+  \foreach \i/\w/\lbl/\det in {
+      0/5.6/{\textbf{proposals}}/{LLM-over-source loop, 7 model arms},
+      1/4.9/{\textbf{liveness}}/{counters and action-diff: did play change at all?},
+      2/4.2/{\textbf{screen}}/{40 games, bar 65\%},
+      3/3.5/{\textbf{confirm}}/{120 games, fresh seed},
+      4/2.8/{\textbf{hold or grow}}/{80 games at 2$\times$ budget},
+      5/2.1/{\textbf{deployed}}/{two seeds at 4$\times$ budget},
+      6/1.4/{\textbf{instruments}}/{necro, titans, armada, warrior, sebba}}{
+    \node[gate,fill=ours!\the\numexpr 8+\i*5\relax,minimum width=\w cm,minimum height=0.46cm]
+      (g\i) at (0,-\i*0.66) {\lbl};
+    \node[anchor=west,text=neutral,font=\tiny] at (3.05,-\i*0.66) {\det};}
+  \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,5}{
+    \draw[-{Stealth[length=2mm]},neutral] (g\i.south) -- (g\j.north);}
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,0)     {\textbf{936}};
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,-0.66) {\textbf{548 built}};
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,-1.32) {\textbf{388 screened}};
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,-1.98) {\textbf{8 passed}};
+  \node[text=bad,font=\tiny,anchor=east]  at (-3.05,-2.64) {\textbf{7 killed}};
+  \node[text=neutral,font=\tiny,anchor=east,align=right] at (-3.05,-3.96) {0 promotions\\in this run};
+  \draw[neutral,densely dotted] (-2.95,0.2) -- (-2.95,-4.15);
+\end{tikzpicture}
+\end{center}
+\vspace{-0.1em}
+{\footnotesize\color{neutral} Audited journal of the final factory run: 936 records, 13{,}780 games, \$89.60 of model spend.
+Every threshold was written down before the confirming data existed. The gate, not the generator, is the contribution.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Two ranking signals that carry no information}
+\vspace{-0.2em}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.52\textwidth}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.62,transform shape]
+  \draw[neutral,line width=0.9pt] (0,0) -- (7.4,0);
+  \draw[neutral,line width=0.9pt] (0,0) -- (0,4.0);
+  \node[text=neutral,font=\scriptsize,below] at (3.7,-0.4) {judge score, before any game};
+  \node[text=neutral,font=\scriptsize,rotate=90] at (-0.6,2.0) {screen win rate};
+  \foreach \x/\l in {0/0,2.47/40,4.93/70,7.4/100}{
+    \draw[neutral] (\x,-0.12) -- (\x,0.12);
+    \node[text=neutral,font=\scriptsize,below] at (\x,-0.12) {\l};}
+  \foreach \y/\l in {0/0,2.0/50,4.0/100}{
+    \draw[neutral] (-0.12,\y) -- (0.12,\y);
+    \node[text=neutral,font=\scriptsize,left] at (-0.12,\y) {\l\%};}
+  \input{scatter_data}
+  \draw[bad,line width=1.6pt] (1.48,1.68) -- (7.40,1.84);
+  \node[anchor=west,text=ink,font=\normalsize,align=left] at (2.0,3.5)
+    {\textbf{$r = 0.064$}};
+  \node[anchor=west,text=neutral,font=\scriptsize,align=left] at (2.0,3.0)
+    {$\rho = 0.041$, $n = 388$};
+\end{tikzpicture}
+\end{center}
+{\footnotesize\color{neutral} A frontier model's stated confidence in its own idea does not predict whether the idea wins games.}
+\end{column}
+\begin{column}{0.46\textwidth}
+\begin{block}{The screen's own win rate is inverted}
+{\scriptsize
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{candidate} & \textbf{screen} & \textbf{confirm} \\
+ & \textbf{40g} & \textbf{vs champ} \\
+\midrule
+tailscan-66 & 67.5\% & \textcolor{good}{$+3.5$} \\
+sol staging & 70.0\% & \textcolor{good}{$+0.2$} \\
+c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$} \\
+\bottomrule
+\end{tabular}}
+\end{block}
+{\footnotesize The best screen (77.5\%, the only $p_{\text{null}}$ even surprising at 0.064) confirmed \alert{worst}, below the incumbent. Generate with the model. Decide in the arena.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =============================================================================
+\section{The budget change}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The wall: metang stops improving}
+\vspace{0.4em}
+\begin{center}
+{\small Once metang became the incumbent, the factory kept running under identical settings.}\\[1.1em]
+\begin{tikzpicture}[font=\small,scale=0.95,transform shape]
+  \foreach \i/\v/\l/\c in {
+      0/375/{further iterations}/neutral, 1/8/{screen passes}/neutral,
+      2/0/{promotions}/bad, 3/57.5\%/{best ever, in-band}/neutral}{
+    \node[draw=\c,fill=\c!8,line width=1pt,rounded corners=4pt,
+          minimum width=2.5cm,minimum height=1.3cm,align=center,text=ink] (n\i) at (\i*2.75-4.12,0)
+      {\textbf{\v}\\{\footnotesize \l}};}
+  \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,1,2}{
+    \draw[-{Stealth[length=2.5mm]},neutral,line width=1pt] (n\i) -- (n\j);}
+\end{tikzpicture}
+\end{center}
+\vspace{0.6em}
+\begin{block}{So we changed the only thing left: time per move}
+{\footnotesize \alert{57.5\%} over 120 games is the best result ever recorded against metang, inside the null
+band, hit three times by the same family of idea. So we gave the search more time per move instead.
+It looked safe: \textbf{0 of 3200} moves exceeded the 200 ms wall, worst end to end \textbf{172.5 ms}.
+It did not look like a gain: doubled rollouts read \textbf{52.7\%} over 300 games, 95\% CI [47.0, 58.2],
+which contains 50.}
+\end{block}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{One variable, and what the league did with it}
+\vspace{-0.5em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.87,transform shape]
+  % axes. x: league matches played, 180 to 640. y: TrueSkill mu, 38 to 49.
+  \draw[neutral,line width=0.8pt] (0,0) -- (10.2,0);
+  \draw[neutral,line width=0.8pt] (0,0) -- (0,5.0);
+  \foreach \m/\l in {200/200, 300/300, 400/400, 500/500, 600/600}{
+    \pgfmathsetmacro\xx{(\m-180)*0.021}
+    \draw[neutral] (\xx,-0.1) -- (\xx,0.1);
+    \node[text=neutral,font=\tiny,below] at (\xx,-0.1) {\l};}
+  \node[text=neutral,font=\tiny,below] at (5.1,-0.62) {league matches played by metagross};
+  \foreach \v in {40,42,44,46,48}{
+    \pgfmathsetmacro\yy{(\v-38)*0.45}
+    \draw[neutral] (-0.1,\yy) -- (0.1,\yy);
+    \node[text=neutral,font=\tiny,left] at (-0.12,\yy) {\v};}
+  \node[text=neutral,font=\tiny,rotate=90] at (-0.85,2.5) {TrueSkill $\mu$};
+
+  % metang reference level, unchanged over this window
+  \draw[ours,line width=1.2pt,densely dashed] (0,3.764) -- (10.2,3.764);
+  \node[anchor=west,text=ours,font=\tiny,align=left] at (10.28,3.764)
+    {\textbf{metang 46.364}\\unchanged over\\this window};
+
+  % metagross trajectory
+  \draw[bad,line width=1.4pt]
+    (0.42,1.403) -- (4.20,4.457) -- (5.88,3.986) -- (6.72,3.975) -- (7.14,3.912) --
+    (7.56,3.650) -- (7.98,2.735) -- (8.40,2.042) -- (9.24,0.580);
+  \foreach \x/\y in {0.42/1.403, 4.20/4.457, 5.88/3.986, 6.72/3.975, 7.14/3.912,
+                     7.56/3.650, 7.98/2.735, 8.40/2.042, 9.24/0.580}{
+    \fill[bad] (\x,\y) circle (2.2pt);}
+
+  % annotations
+  \node[anchor=west,text=neutral,font=\scriptsize] at (0.62,1.30) {debut 41.117};
+  \node[anchor=south,text=bad,font=\scriptsize,align=center] at (4.20,4.62)
+    {\textbf{peak 47.904}, briefly rank 1};
+  \node[anchor=west,text=bad,font=\scriptsize,align=left] at (9.42,0.70)
+    {\textbf{39.289}, rank 8};
+  \node[anchor=east,text=bad,font=\scriptsize] at (8.20,1.15)
+    {down 8.615 from the peak};
+  \node[anchor=north east,text=neutral,font=\scriptsize,align=right] at (10.1,5.05)
+    {every point is a league rebuild};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.6em}
+\begin{alertblock}{Same search code. One changed variable.}
+{\footnotesize Two container lines: league move budget 150 to 185 ms, internal move budget 35 to 30 ms.
+metagross shipped as a \textbf{separate entry}, so metang is a control and not a replacement.
+Our gate cleared the change. The league did not. \textbf{We did not isolate the mechanism.}}
+\end{alertblock}
+\end{frame}
+
+% =============================================================================
+\section{Conclusions}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{What transfers}
+\vspace{0.2em}
+{\small
+\begin{enumerate}\setlength\itemsep{5pt}
+  \item \textbf{The gate is the contribution, not the generator.} Thresholds written down first,
+        a calibrated self-play null at 49.06\% ($p=0.78$), fresh-seed confirmation.
+        388 screens, 8 passes, 0 promotions.
+  \item \textbf{Re-price, do not re-search.} Nine generations, every accepted change a change to how
+        the board is priced. None touched the search operator or the action vocabulary.
+  \item \textbf{Model confidence carries no information.} $r=0.064$ over 388 screens, and the best
+        screen confirmed worst. Generate with the model. Decide in the arena.
+  \item \textbf{A calibrated gate is necessary and it was not sufficient.} Every local measurement
+        cleared the budget change. The league rejected it anyway, and we cannot yet say why.
+        The league was the only fully trustworthy instrument we had.
+\end{enumerate}}
+\vspace{0.6em}
+\begin{center}{\large Questions}\end{center}
+\end{frame}
+
+% =============================================================================
+\appendix
+
+\begin{frame}{Backup: the factory in numbers}
+\vspace{0.2em}
+\begin{center}
+{\footnotesize
+\begin{tabular}{@{}lr@{}}
+\toprule
+journal records & 936 \\
+iterations reaching a screen & 388 \\
+screen passes & 8 \\
+games played & 13{,}780 \\
+total model spend & \$89.60 \\
+distinct model arms over the campaign & 16 \\
+\midrule
+\textcolor{neutral}{errors} & \textcolor{neutral}{410} \\
+\textcolor{neutral}{rejected} & \textcolor{neutral}{395} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{0.3em}
+{\footnotesize\color{neutral} Unresolved anomaly: errors were the modal outcome of an iteration, and the mix was never fully diagnosed.}
+\end{frame}
+
+\begin{frame}{Backup: what the gate is worth, statistically}
+\vspace{0.2em}
+\begin{center}
+{\footnotesize
+\begin{tabular}{@{}lr@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{Sequential screen and confirm, Monte Carlo over 30{,}000 trials}} \\
+\midrule
+false-promotion probability, truly equal mutant & 0.17\% \\
+\quad worst case under full pair-dependence, $\rho=1$ & 0.695\% \\
+\quad expected false promotions over 500 null mutants & about 3.5 \\
+power at $+10$ points & 32\% \\
+power at $+15$ points & 75\% \\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Cost}} \\
+\midrule
+expected games per iteration & 43.4 \\
+\quad on a mutant that will be rejected & about 34 \\
+versus a fixed 120-game cell & \textbf{3.5$\times$ cheaper} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{0.2em}
+{\footnotesize\color{neutral} The design is deliberately underpowered and conservative. It misses real $+10$ point gains
+two times in three, and it almost never promotes noise. At these sample sizes that is the correct trade.}
+\end{frame}
+
+\begin{frame}{Backup: honest limitations}
+\vspace{0.3em}
+{\small
+\begin{itemize}\setlength\itemsep{3pt}
+  \item \textbf{The loop is not novel.} The WCCI 2026 winner published an LLM-mutation loop for this
+        competition first. The claim here is the acceptance test, not the generator.
+  \item \textbf{The law was in the prompt.} Proposals were conditioned on the pricing-basis rule the
+        results then confirm, so the law's record is not an independent test of it.
+  \item \textbf{The budget regression is unexplained.} Local measurement cleared the change and the
+        league rating fell from 47.904 to 39.289. Contention emulation did not reproduce it. We have
+        no mechanism, only the effect.
+  \item \textbf{One changed variable is not one changed cause.} Two env lines moved together, and the
+        two entries were rated over different opponents and match counts.
+  \item \textbf{The local league is not the official field.} Two rivals are our own reconstructions,
+        and several board entries have no public code. Only the ordering among listed agents is meaningful.
+  \item \textbf{The board is a snapshot.} The league was still running on 2026-09-01, so every rating
+        quoted here can still move.
+  \item \textbf{Cross-concurrency runs are not bit-reproducible.} Every number is quoted with its concurrency.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}{Backup: head-to-head matrix}
+\vspace{-0.2em}
+\begin{center}
+{\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}rl|ccccccccc@{}}
+\toprule
+ & \textbf{row wins \% vs.\ column} & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 \\
+\midrule
+1 & metang            & \cellcolor{faint}    & \hc{68} & \hc{92} & \hc{98} & \hc{98} & \hc{96} & \hc{99} & \hc{99} & \hc{99} \\
+2 & beldum            & \hc{32} & \cellcolor{faint}    & \hc{80} & \hc{59} & \hc{96} & \hc{89} & \hc{95} & \hc{92} & \hc{99} \\
+3 & wolfes / onix     & \hc{8}  & \hc{20} & \cellcolor{faint}    & \hc{42} & \hc{54} & \hc{68} & \hc{76} & \hc{85} & \hc{98} \\
+4 & mega-heracross    & \hc{2}  & \hc{41} & \hc{58} & \cellcolor{faint}    & \hc{65} & \hc{58} & \hc{68} & \hc{79} & \hc{90} \\
+5 & necrozma          & \hc{2}  & \hc{4}  & \hc{46} & \hc{35} & \cellcolor{faint}    & \hc{65} & \hc{69} & \hc{81} & \hc{96} \\
+6 & masked-royal      & \hc{4}  & \hc{11} & \hc{32} & \hc{42} & \hc{35} & \cellcolor{faint}    & \hc{59} & \hc{75} & \hc{90} \\
+7 & \textcolor{theirs}{SIM-anti2} & \hc{1} & \hc{5} & \hc{24} & \hc{32} & \hc{31} & \hc{41} & \cellcolor{faint} & \hc{65} & \hc{88} \\
+8 & incineroar-z      & \hc{1}  & \hc{8}  & \hc{15} & \hc{21} & \hc{19} & \hc{25} & \hc{35} & \cellcolor{faint}    & \hc{81} \\
+9 & incineroar        & \hc{1}  & \hc{1}  & \hc{2}  & \hc{10} & \hc{4}  & \hc{10} & \hc{12} & \hc{19} & \cellcolor{faint}    \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{0.3em}
+{\footnotesize Draws counted as one half. The lineage is \alert{transitive}: every generation beats every ancestor,
+and the margin widens with generational distance. metang takes 92\% against its grandparent and 99\% against generation 3.}
+\end{frame}
+
+\end{document}
