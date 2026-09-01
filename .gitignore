@@ -83,3 +83,15 @@ __pycache__/
 *.pyc
 app/src/main/python/runner_utils/competition_entries.py
 /.venv
+# local lab material (committed after competition close)
+/labnotes/
+/llmevo/
+# docs/ published after the CoG 2026 deadline (repo is private; organizer has pull access)
+docs/**/*.aux
+docs/**/*.log
+docs/**/*.nav
+docs/**/*.out
+docs/**/*.snm
+docs/**/*.toc
+docs/**/*.bbl
+docs/**/*.blg
