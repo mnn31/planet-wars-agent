@@ -52,7 +52,7 @@
 \subtitle{Planet Wars RTS, IEEE Conference on Games 2026}
 \author[Gupta]{Manan Gupta}
 \institute[Harker]{The Harker School, San Jose}
-\date[CoG 2026]{Board snapshot 2026-09-01 13:42\,UTC}
+\date[CoG 2026]{Board snapshot 2026-09-01 15:52\,UTC}
 
 \begin{document}
 
@@ -77,16 +77,16 @@
 \midrule
 \textbf{2}  & \textbf{metang}     & \textbf{46.364} & 10 & mega-heracross & 39.272 \\
 \textbf{4}  & \textbf{beldum}     & \textbf{43.010} & 12 & masked-royal   & 38.155 \\
-6  & metagross           & 42.537 & 13 & incineroar-z   & 37.107 \\
-8  & onix                & 39.586 & 18 & incineroar     & 33.550 \\
-9  & wolfes-incineroar   & 39.303 & 21 & torracat       & 29.737 \\
+7  & onix                & 39.586 & 13 & incineroar-z   & 37.107 \\
+8  & metagross           & 39.289 & 18 & incineroar     & 33.550 \\
+9  & wolfes-incineroar   & 39.303 & 22 & torracat       & 29.737 \\
    &                     &        & 32 & litten         & 23.953 \\
 \bottomrule
 \end{tabular}}
 \end{center}
 \vspace{0.3em}
 {\footnotesize\color{neutral}\centering
-Official league board, 2026-09-01 13:42\,UTC, 60 ranked entries. TrueSkill, ranked by $\mu-3\sigma$.\par}
+Official league board, 2026-09-01 15:52\,UTC, 60 ranked entries. TrueSkill, ranked by $\mu-3\sigma$.\par}
 \end{frame}
 
 % =============================================================================
@@ -163,7 +163,7 @@ Champion configuration, verbatim:\\
   \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,7}{
     \draw[ours,line width=0.8pt] (s\i.east) -- (\j*1.36-0.60, \i*0.40) -- (s\j.south west);}
   \node[text=neutral,font=\tiny,anchor=west] at (0.9,4.35)
-    {figures under each step are the live board $\mu$, 2026-09-01 13:42\,UTC};
+    {figures under each step are the live board $\mu$, 2026-09-01 15:52\,UTC};
 \end{tikzpicture}
 \end{center}
 \vspace{0.2em}
@@ -289,38 +289,36 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
   \draw[neutral,line width=0.8pt] (0,0) -- (10.4,0);
   \draw[neutral,line width=0.8pt] (0,0) -- (0,4.35);
   \foreach \n in {200,300,400,500,600}{
-    \pgfmathsetmacro\xx{(\n-180)*0.0238095}
+    \pgfmathsetmacro\xx{(\n-180)*0.0227}
     \draw[neutral] (\xx,-0.1) -- (\xx,0.1);
     \node[text=neutral,font=\tiny,below] at (\xx,-0.1) {\n};}
   \node[text=neutral,font=\tiny,below] at (5.2,-0.52) {league matches played};
-  \foreach \m in {42,44,46,48}{
-    \pgfmathsetmacro\yy{(\m-41)*0.56}
+  \foreach \m in {40,42,44,46,48}{
+    \pgfmathsetmacro\yy{(\m-39)*0.45}
     \draw[neutral] (-0.1,\yy) -- (0.1,\yy);
     \node[text=neutral,font=\tiny,left] at (-0.12,\yy) {\m};}
   \node[text=neutral,font=\tiny,rotate=90] at (-0.75,2.1) {board $\mu$};
 
   % metang reference: unchanged at 46.364 since 2026-09-01 02:45Z, n=1020
-  \draw[ours,line width=1.1pt,densely dashed] (0,3.004) -- (10.4,3.004);
-  \node[text=ours,font=\tiny,anchor=west] at (0.15,3.28)
+  \draw[ours,line width=1.1pt,densely dashed] (0,3.314) -- (10.4,3.314);
+  \node[text=ours,font=\tiny,anchor=west] at (0.15,3.58)
     {\textbf{metang}, same code at 150\,ms};
-  \node[text=ours,font=\tiny,anchor=east,fill=white,inner sep=1pt] at (10.35,3.30)
+  \node[text=ours,font=\tiny,anchor=east,fill=white,inner sep=1pt] at (10.35,3.58)
     {46.364, unchanged};
-  \node[text=neutral,font=\tiny,anchor=north west,align=left] at (0.15,4.34)
-    {rebuilds after the peak:\\47.90, 46.86, 46.83, 46.69, 46.11, 44.08, 42.54};
 
   % metagross trajectory
   \foreach \n/\m in {200/41.117, 380/47.904, 460/46.857, 500/46.833,
-                     520/46.694, 540/46.112, 560/44.078, 580/42.537}{
-    \pgfmathsetmacro\px{(\n-180)*0.0238095}
-    \pgfmathsetmacro\py{(\m-41)*0.56}
+                     520/46.694, 540/46.112, 560/44.078, 580/42.537, 620/39.289}{
+    \pgfmathsetmacro\px{(\n-180)*0.0227}
+    \pgfmathsetmacro\py{(\m-39)*0.45}
     \coordinate (p\n) at (\px,\py);}
   \draw[bad,line width=1.3pt] (p200) -- (p380) -- (p460) -- (p500) -- (p520)
-                              -- (p540) -- (p560) -- (p580);
-  \foreach \n in {200,380,460,500,520,540,560,580}{\fill[bad] (p\n) circle (2.1pt);}
-  \node[text=bad,font=\tiny,anchor=south] at (4.76,3.98) {\textbf{47.904} peak, rank 1};
-  \node[text=bad,font=\tiny,anchor=west]  at (9.66,0.86) {\textbf{42.537}};
-  \node[text=bad,font=\tiny,anchor=west]  at (0.62,0.10) {41.117 debut};
-  \node[text=bad,font=\tiny,anchor=north west] at (6.7,2.80) {\textbf{metagross} at 185\,ms};
+                              -- (p540) -- (p560) -- (p580) -- (p620);
+  \foreach \n in {200,380,460,500,520,540,560,580,620}{\fill[bad] (p\n) circle (2.1pt);}
+  \node[text=bad,font=\tiny,anchor=south] at (4.54,4.06) {\textbf{47.904} peak, rank 1};
+  \node[text=bad,font=\tiny,anchor=north east] at (9.70,0.42) {\textbf{39.289}, rank 8};
+  \node[text=bad,font=\tiny,anchor=west]  at (0.60,0.86) {41.117 debut};
+  \node[text=bad,font=\tiny,anchor=north west] at (6.9,2.95) {\textbf{metagross} at 185\,ms};
 \end{tikzpicture}
 \end{center}
 \vspace{-0.3em}
@@ -328,8 +326,8 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
 {\scriptsize metagross is byte-identical to metang except for two container environment lines: league budget
 150\,ms to 185\,ms, qualifier budget 35\,ms to 30\,ms. Locally the change measured safe and uphill. 0 of 3200 moves
 exceeded the 200\,ms wall under emulated contention, worst end-to-end 172.5\,ms on a saturated box. Doubled rollouts
-at the operating point scored 52.7\% [47.0, 58.2] over 300 games, an interval that still includes 50. On the league
-it fell at every rebuild after its peak. The extra budget was harmful on the league host in a way our contention
+at the operating point scored 52.7\% [47.0, 58.2] over 300 games, an interval that still includes 50. On the league it fell at every
+rebuild after its peak: 47.90, 46.86, 46.83, 46.69, 46.11, 44.08, 42.54, 39.29. The extra budget was harmful on the league host in a way our contention
 emulation did not reproduce. \textbf{We did not isolate the mechanism.} We flag it in case it is informative about
 timing under real multi-tenant load.\par}
 \end{block}
