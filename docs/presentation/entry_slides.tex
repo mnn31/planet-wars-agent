@@ -32,6 +32,19 @@
 \usepackage{booktabs}
 \usepackage{colortbl}
 \usepackage{tikz}
+\usepackage{graphicx}
+% --- lineage pictures -------------------------------------------------------
+% \lineagepic{file}{width}{caption}  renders figures/<file> if it exists, and a
+% labelled placeholder box if it does not, so the deck always compiles.
+\newcommand{\lineagepic}[3]{%
+  \IfFileExists{figures/#1.jpg}%
+    {\includegraphics[width=#2]{figures/#1.jpg}}%
+    {\IfFileExists{figures/#1.png}%
+      {\includegraphics[width=#2]{figures/#1.png}}%
+      {\IfFileExists{figures/#1.jpeg}%
+        {\includegraphics[width=#2]{figures/#1.jpeg}}%
+        {\fbox{\parbox[c][#2][c]{#2}{\centering\tiny\color{neutral}#3}}}}}%
+}
 \usepackage{amsmath}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds,%
                 decorations.pathreplacing,decorations.markings}
@@ -62,6 +75,10 @@
 \begin{frame}[plain]
 \vspace{0.6em}
 \begin{center}
+\begin{center}
+\lineagepic{metang}{1.55cm}{metang}\hspace{0.6em}\raisebox{0.62cm}{\color{neutral}$\longrightarrow$}\hspace{0.6em}\lineagepic{metagross}{1.55cm}{jasmines-\\metagross}
+\end{center}
+\vspace{0.9em}
 {\color{ours}\LARGE\textbf{metang}}\\[0.3em]
 {\color{ours}\large a gated evolutionary RHEA agent}\\[0.9em]
 {\small Manan Gupta \quad\textperiodcentered\quad The Harker School, San Jose}\\[0.3em]
@@ -141,7 +158,12 @@ Champion configuration, verbatim:\\
 % 3. THE LINEAGE
 % -----------------------------------------------------------------------------
 \begin{frame}{Nine shipped generations, one pattern}
-\vspace{-0.3em}
+\vspace{-0.5em}
+\begin{center}
+\lineagepic{litten}{2.25cm}{litten}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{incineroar}{1.75cm}{wolfes-\\incineroar}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{metang}{2.25cm}{metang}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{metagross}{2.25cm}{metagross}\\[0.15em]
+{\tiny\color{neutral}Each shipped generation takes the next name in its evolution line. A trainer's possessive or a Mega form is reserved for a version that measurably beat its predecessor.}
+\end{center}
+\vspace{-0.35em}
 \begin{center}
 \begin{tikzpicture}[font=\tiny,scale=0.82,transform shape,
     lstep/.style={draw=ours,fill=ours!12,line width=0.9pt,minimum width=1.20cm,
