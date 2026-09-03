@@ -36,9 +36,30 @@ corrected. metang's rating is unchanged because its match count has been frozen 
 engine or since the reset. An entry that is not playing is not a control. The paired comparison
 those documents claimed is not available from the public leaderboard.
 
-**We have not isolated the mechanism.** Contention emulation did not reproduce the decline, and
-a static audit plus a live run through the patched engine ruled out the action-validation change
-as a cause.
+**The mechanism was found on 2026-09-02, and it was ours.** The organiser confirmed that his
+round-robin script reset containers less often than the regular league. Our agent chose its move
+budget from two signals, one of which was process-global: the first 12 games a container ever
+played used a safe 30 ms budget, every game after used 185 ms. Frequent resets kept re-entering
+the safe window, so the agent looked fine. Infrequent resets pushed the counter past the threshold
+permanently, so every later game ran at full budget, missed the per-move deadline, and our moves
+became doNothing.
+
+Reproduced on the official runner at a 50 ms deadline, same container throughout, against the
+greedy heuristic agent:
+
+| games | metagross (ramp 12, 185 ms) | jasmines-metagross (no ramp, 45 ms) |
+|---|---|---|
+| 1-8 | 8/8 wins, 2 timeouts | 8/8 wins, 7 timeouts |
+| 9-16 | 4/8 wins, 7,226 timeouts | 8/8 wins, 15 timeouts |
+| 17-24 | 0/8 wins, 15,469 timeouts | 8/8 wins, 5 timeouts |
+| total | 12/24, 22,697 | 24/24, 27 |
+
+The fix removes the process-global counter, so the budget now depends only on maxTicks, a property
+of the game rather than of the container. The updated entry is tagged `jasmines-metagross`.
+
+Parallel search was tested and rejected: threads=2 passed a 40-game screen at 70.0% [54.6, 81.9]
+and failed its 120-game confirm on a fresh seed at 55.0% [46.1, 63.6]. The entry is the bug fix
+alone, three environment lines and zero code changes.
 
 **A separate measurement worth stating.** In 60 mirrored games on a quiet machine through the
 official league runner, the agent at a 45 ms move budget scored 50.0% against the same agent at

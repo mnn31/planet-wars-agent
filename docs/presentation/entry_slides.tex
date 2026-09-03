@@ -368,4 +368,48 @@ scored 50.0\% [37.7, 62.3] over 60 games, so extra budget buys no measurable str
 \end{block}
 \end{frame}
 
+% =============================================================================
+% 7. THE CAUSE, FOUND. jasmines-metagross.
+% -----------------------------------------------------------------------------
+\begin{frame}{The cause, found: behaviour that depended on container age}
+\vspace{-0.2em}
+{\scriptsize The organiser supplied the missing variable: his round-robin script reset containers
+\emph{less often} than the regular league. Our agent chose its move budget from two signals, and one
+was \textbf{process-global}: the first 12 games a container ever played used a safe 30\,ms budget,
+every game after used 185\,ms. Frequent resets kept re-entering the safe window. Infrequent resets
+passed 12 permanently, so every later game ran at full budget, missed the per-move deadline, and our
+moves became \texttt{doNothing}.\par}
+\vspace{0.5em}
+\begin{center}
+{\scriptsize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{metagross} (ramp 12, 185\,ms)} & \multicolumn{2}{c}{\textbf{jasmines-metagross} (no ramp, 45\,ms)}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+games & wins & timeouts & wins & timeouts \\
+\midrule
+1--8    & 8/8 & 2      & \textbf{8/8} & 7 \\
+9--16   & 4/8 & 7{,}226  & \textbf{8/8} & 15 \\
+17--24  & \textbf{0/8} & 15{,}469 & \textbf{8/8} & 5 \\
+\midrule
+total   & 12/24 & 22{,}697 & \textbf{24/24} & \textbf{27} \\
+\bottomrule
+\end{tabular}}\\[0.3em]
+{\tiny\color{neutral} Official runner, 50\,ms deadline, same container throughout each arm,
+opponent is the greedy heuristic agent.}
+\end{center}
+\vspace{0.2em}
+\begin{block}{What shipped, and what did not}
+{\scriptsize The fix deletes the process-global counter, so the budget now depends only on
+\texttt{maxTicks}, a property of the game rather than of the container. The league budget drops to
+45\,ms. That reduction costs nothing measurable: 45\,ms versus 150\,ms scored 50.0\% [37.7, 62.3]
+over 60 mirrored games.\par
+\vspace{0.2em}
+Parallel search was tested and \textbf{rejected}. \texttt{threads=2} passed a 40-game screen at
+70.0\% [54.6, 81.9] and then failed its 120-game confirm on a fresh seed at 55.0\% [46.1, 63.6].
+The screen was the same mirage the gate exists to catch. \textbf{jasmines-metagross is the bug fix
+alone: three environment lines, zero code changes.}\par}
+\end{block}
+\end{frame}
+
 \end{document}
