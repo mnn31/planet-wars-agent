@@ -63,9 +63,29 @@ EXPOSE 8080
 #
 # All four are read at startup, so the same image can be re-tuned by changing the
 # container's environment rather than rebuilding.
+# jasmines-metagross: the ramp is REMOVED.
+#
+# metagross chose its move budget partly from a PROCESS-GLOBAL game counter: the
+# first AGENT_RAMP_AFTER_GAMES games a container ever played used the safe budget,
+# every game after used the league budget. That made behaviour depend on how long
+# the container had been alive, which is invisible to us and controlled by the
+# organiser's script. With frequent container resets the counter kept re-entering
+# the safe window and the agent was fine; with infrequent resets it passed the
+# threshold permanently and every later game ran at the full budget, past a tighter
+# per-move deadline, turning our moves into doNothing.
+#
+# Measured on the official runner at a 50ms deadline, same container throughout:
+#   games 1-8  (inside the ramp, 30ms):  8/8 wins,     2 timeouts
+#   games 9-16 (ramp flips at game 13):  4/8 wins, 7,226 timeouts
+#
+# RAMP_AFTER_GAMES=0 deletes the process-global signal entirely, so the budget is
+# now determined ONLY by params.maxTicks, a property of the game itself. The league
+# budget is lowered to 45ms, inside the 50ms per-decision intent. Measured cost of
+# that reduction: none. 45ms vs 150ms scored 30/60 = 50.0%, 95% CI [37.7, 62.3]
+# over 60 mirrored games on a quiet box.
 ENV AGENT_BUDGET_MS=30
-ENV AGENT_LEAGUE_BUDGET_MS=185
-ENV AGENT_RAMP_AFTER_GAMES=12
+ENV AGENT_LEAGUE_BUDGET_MS=45
+ENV AGENT_RAMP_AFTER_GAMES=0
 ENV AGENT_QUAL_MAX_TICKS=2000
 # JVM flags, measured on the serving path (see ONIX_RELEASE.md):
 #   -XX:+UseParallelGC    the search allocates almost nothing per rollout, so the
