@@ -4,11 +4,10 @@
 %  Build:  pdflatex deck.tex   (twice, for the frame counter)
 %  Theme:  Madrid + rounded/shadow inner theme, default blue, default CM fonts.
 %  Figures: all TikZ, no external images.
-%  Data:   official league board snapshot 2026-09-01 15:52Z, 60 ranked entries,
-%          plus labnotes/SESSION_STATE.md (metagross ship #194; self-play null
-%          157/320; inversion table; the wall),
-%          labnotes/SHARED_NOTES.md, VERSIONS.md, docs/paper/paper.md (inert
-%          controls), labnotes/pod-backups/final-ab2/journal.jsonl (scatter_data.tex).
+%  Data:   official league board snapshot 2026-09-03 (league still running),
+%          the controlled A/B on the official runner (24 games per arm, same
+%          container throughout), the metang rebuild series n=1020 to n=1440,
+%          and the audited factory journal (936 records, 388 screens).
 % ============================================================================
 \documentclass[10pt,aspectratio=169]{beamer}
 
@@ -49,7 +48,7 @@
 
 % ---- title -------------------------------------------------------------------
 \title[Gated Evolution]{Gated Evolution in Planet Wars}
-\subtitle{A gated pipeline, and the one result the gate missed}
+\subtitle{A calibrated gate, a change that cleared it, and the defect underneath}
 \author[Gupta]{Manan Gupta\inst{1}}
 \institute[Planet Wars]{\inst{1}Planet Wars competition entry}
 \date[CoG 2026]{IEEE Conference on Games 2026, Madrid}
@@ -62,50 +61,41 @@
 \section{Where we stand}
 
 % -----------------------------------------------------------------------------
-\begin{frame}{Where we stand: rank 2 of 60}
-\vspace{-0.2em}
+\begin{frame}{Where we stand, and why the board is falling}
+\vspace{-0.1em}
 \begin{center}
-\begin{tikzpicture}[font=\small,scale=0.80,transform shape]
-  % column headers
-  \node[anchor=west,text=neutral,font=\scriptsize] at (9.15,0.62) {$\mu$};
-  \node[anchor=west,text=neutral,font=\scriptsize] at (10.25,0.62) {$\mu-3\sigma$};
-  \node[anchor=west,text=neutral,font=\scriptsize] at (11.75,0.62) {games};
-  % rows: index / rank / name / colour / mu / mu-3sigma / matches
-  \foreach \r/\n/\name/\c/\mu/\ms/\g in {
-      0/1/tail-small/neutral/48.168/46.416/680,
-      1/2/metang/ours/46.364/44.774/1020,
-      2/3/tail-warm-start/neutral/45.327/43.799/500,
-      3/4/beldum/ours/43.010/41.481/1020,
-      4/5/tail-test/neutral/42.600/41.102/480,
-      5/6/anti-2-lite/neutral/39.900/38.290/620,
-      6/7/onix/ours/39.586/38.145/900,
-      7/8/metagross/ours/39.289/37.889/620,
-      8/9/wolfes-incineroar/ours/39.303/37.854/2580,
-      9/10/mega-heracross/ours/39.272/37.802/920,
-      10/11/anti-2/neutral/39.244/37.772/900}{
-    \fill[\c!16,rounded corners=2pt] (3.5,-\r*0.5) rectangle ({3.5+(\ms-35)*0.45},-\r*0.5+0.36);
-    \node[anchor=west,text=\c,font=\scriptsize] at (0.0,-\r*0.5+0.18) {\textbf{\n}};
-    \node[anchor=west,text=ink,font=\scriptsize] at (0.55,-\r*0.5+0.18) {\name};
-    \node[anchor=west,text=ink,font=\scriptsize] at (9.15,-\r*0.5+0.18) {\mu};
-    \node[anchor=west,text=ink,font=\scriptsize] at (10.25,-\r*0.5+0.18) {\ms};
-    \node[anchor=west,text=neutral,font=\scriptsize] at (11.75,-\r*0.5+0.18) {\g};}
-  % our leading entry, drawn brighter on top of rank 2
-  \fill[ours!36,rounded corners=2pt] (3.5,-0.5) rectangle ({3.5+(44.774-35)*0.45},-0.14);
-  \node[anchor=west,text=ours,font=\scriptsize] at (0.0,-0.32) {\textbf{2}};
-  \node[anchor=west,text=ours,font=\scriptsize] at (0.55,-0.32) {\textbf{metang}};
-  \node[anchor=west,text=ours,font=\scriptsize] at (9.15,-0.32) {\textbf{46.364}};
-  \node[anchor=west,text=ours,font=\scriptsize] at (10.25,-0.32) {\textbf{44.774}};
-  \node[anchor=west,text=ours,font=\scriptsize] at (11.75,-0.32) {\textbf{1020}};
-  \node[anchor=west,text=ours,font=\scriptsize] at (12.9,-0.32) {ours};
-  % legend
-  \node[anchor=west,text=neutral,font=\scriptsize] at (0.0,-5.72)
-    {\textcolor{ours}{$\blacksquare$}~our RHEA lineage\quad bar length is $\mu-3\sigma$, the ranked quantity};
+\begin{tikzpicture}[font=\small,scale=0.86,transform shape]
+  \node[anchor=west,text=neutral,font=\scriptsize] at (10.1,0.62) {$\mu$};
+  \foreach \r/\n/\name/\c/\mu in {
+      0/1/tail-small/neutral/47.196,
+      1/2/tail-warm-start/neutral/45.327,
+      2/3/beldum/ours/43.010,
+      3/4/tail-test/neutral/42.600,
+      4/6/onix/ours/39.586,
+      5/11/metang/ours/37.526}{
+    \fill[\c!16,rounded corners=2pt] (3.4,-\r*0.55) rectangle ({3.4+(\mu-33)*0.47},-\r*0.55+0.40);
+    \node[anchor=west,text=\c,font=\scriptsize] at (0.0,-\r*0.55+0.20) {\textbf{\n}};
+    \node[anchor=west,text=ink,font=\scriptsize] at (0.62,-\r*0.55+0.20) {\name};
+    \node[anchor=west,text=ink,font=\scriptsize] at (10.1,-\r*0.55+0.20) {\mu};}
+  % our best entry, drawn brighter
+  \fill[ours!36,rounded corners=2pt] (3.4,-1.10) rectangle ({3.4+(43.010-33)*0.47},-0.70);
+  \node[anchor=west,text=ours,font=\scriptsize] at (0.0,-0.90) {\textbf{3}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (0.62,-0.90) {\textbf{beldum}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (10.1,-0.90) {\textbf{43.010}};
+  \node[anchor=west,text=ours,font=\scriptsize] at (11.3,-0.90) {ours, frozen at $n{=}1020$};
+  % metagross, still sliding
+  \fill[bad!14,rounded corners=2pt] (3.4,-3.30) rectangle ({3.4+(34.3-33)*0.47},-2.90);
+  \node[anchor=west,text=ink,font=\scriptsize] at (0.62,-3.10) {metagross};
+  \node[anchor=west,text=bad,font=\scriptsize] at (10.1,-3.10) {about 34.3};
+  \node[anchor=west,text=bad,font=\scriptsize] at (11.3,-3.10) {ours, still falling};
+  \node[anchor=west,text=neutral,font=\scriptsize] at (0.0,-3.95)
+    {\textcolor{ours}{$\blacksquare$}~our RHEA lineage\quad bar length is $\mu$};
 \end{tikzpicture}
 \end{center}
-\vspace{-0.2em}
-{\footnotesize Official league board, \textbf{2026-09-01 15:52Z}. TrueSkill, ranked by $\mu-3\sigma$.
-\textbf{metang} is our leading entry at rank~2. Our lineage holds \textbf{11 of the 60 ranked entries}:
-ranks 2, 4, 7, 8, 9, 10, 12, 13, 18, 22 and 32. The league was still running at this snapshot.}
+\vspace{-0.1em}
+{\footnotesize Official league board, \textbf{2026-09-03}, still running. Our lineage holds \textbf{11 of the 60
+ranked entries}. \textbf{All 11 carry the same defect}, and that defect is the subject of this talk. We found it,
+it was ours, and the fix is three lines of environment.}
 \end{frame}
 
 % =============================================================================
@@ -200,7 +190,7 @@ learning a policy. Roughly $8{,}000$ rollouts go into a single move.}
 \end{tikzpicture}
 \end{center}
 \vspace{-0.2em}
-{\footnotesize\color{neutral} Each gene decodes to (target planet, size fraction from a small grid). That pair is the entire action space.}
+{\footnotesize\color{neutral} Remember the move budget. It is the only thing that will change in the last third of this talk.}
 \end{frame}
 
 % -----------------------------------------------------------------------------
@@ -236,7 +226,7 @@ $\mu-3\sigma$  & the \textbf{conservative} estimate, and the quantity the league
 \end{tabular}}
 \end{block}
 {\footnotesize\color{neutral} A strong debut with a large $\sigma$ therefore ranks below a slightly weaker but settled agent.
-On the board, metagross sits above wolfes-incineroar on a lower $\mu$, because $\mu-3\sigma$ is 37.889 against 37.854.}
+Ratings also keep moving while the league runs, so every board number in this talk is a snapshot and nothing here is a final standing.}
 \end{frame}
 
 % =============================================================================
@@ -262,9 +252,9 @@ On the board, metagross sits above wolfes-incineroar on a lower $\mu$, because $
     \node[lstep] (s\i) at (\i*1.28, \i*0.40) {\name};
     \node[text=neutral,font=\tiny,anchor=south] at (\i*1.28, \i*0.40+0.28) {\mech};}
   \node[text=neutral,font=\tiny,anchor=north] at (0,-0.30) {RHEA + FastSim};
-  % the tenth step: metagross, the budget change
+  % the tenth step: metagross, where the defect surfaced
   \node[lstep,fill=neutral!14,draw=neutral] (s9) at (9*1.28, 9*0.40) {\textbf{metagross}};
-  \node[text=neutral,font=\tiny,anchor=south] at (9*1.28, 9*0.40+0.28) {\textbf{budget, not search}};
+  \node[text=bad,font=\tiny,anchor=south] at (9*1.28, 9*0.40+0.28) {\textbf{the regression}};
   \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,7}{
     \draw[ours,line width=0.8pt] (s\i.east) -- (\j*1.28-0.56, \i*0.40) -- (s\j.south west);}
   \draw[neutral,line width=0.9pt,densely dashed] (s8.east) -- (9*1.28-0.56, 8*0.40) -- (s9.south west);
@@ -274,7 +264,8 @@ On the board, metagross sits above wolfes-incineroar on a lower $\mu$, because $
 \begin{exampleblock}{The pattern}
 {\footnotesize Every accepted change changed \alert{how the board is priced}. None changed the search algorithm,
 and none added a new action to the vocabulary. metang is where that pattern ran out.
-The tenth step is not a new idea. It is metang given more time per move, and it is the rest of this talk.}
+The tenth step is not a new idea. It is metang with more time per move, and it is where a defect that had been
+in every one of these generations finally became visible.}
 \end{exampleblock}
 \end{frame}
 
@@ -302,7 +293,7 @@ $\Rightarrow$ \textbf{squash}: $S\tanh(e/S)$.}
 \end{column}
 \end{columns}
 \vspace{0.5em}
-{\footnotesize\color{neutral} Both were found by reading counters off the running agent, not by tuning. Both are defects in what a gene decodes to.}
+{\footnotesize\color{neutral} Both were found by reading counters off the running agent, not by tuning. Both are defects in what a gene decodes to. Hold that method. It is how the last one was found too.}
 \end{frame}
 
 % =============================================================================
@@ -475,7 +466,7 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$} \\
 \end{frame}
 
 % =============================================================================
-\section{The budget change}
+\section{The regression}
 
 % -----------------------------------------------------------------------------
 \begin{frame}{The wall: metang stops improving}
@@ -498,13 +489,13 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$} \\
 {\footnotesize \alert{57.5\%} over 120 games is the best result ever recorded against metang, inside the null
 band, hit three times by the same family of idea. So we gave the search more time per move instead.
 It looked safe: \textbf{0 of 3200} moves exceeded the 200 ms wall, worst end to end \textbf{172.5 ms}.
-It did not look like a gain: doubled rollouts read \textbf{52.7\%} over 300 games, 95\% CI [47.0, 58.2],
+It did not look like a gain either: doubled rollouts read \textbf{52.7\%} over 300 games, 95\% CI [47.0, 58.2],
 which contains 50.}
 \end{block}
 \end{frame}
 
 % -----------------------------------------------------------------------------
-\begin{frame}{One variable, and what the league did with it}
+\begin{frame}{metagross: cleared the gate, then collapsed in the league}
 \vspace{-0.5em}
 \begin{center}
 \begin{tikzpicture}[font=\scriptsize,scale=0.87,transform shape]
@@ -522,10 +513,10 @@ which contains 50.}
     \node[text=neutral,font=\tiny,left] at (-0.12,\yy) {\v};}
   \node[text=neutral,font=\tiny,rotate=90] at (-0.85,2.5) {TrueSkill $\mu$};
 
-  % metang reference level, unchanged over this window
+  % metang reference level over this window
   \draw[ours,line width=1.2pt,densely dashed] (0,3.764) -- (10.2,3.764);
   \node[anchor=west,text=ours,font=\tiny,align=left] at (10.28,3.764)
-    {\textbf{metang 46.364}\\unchanged over\\this window};
+    {\textbf{metang 46.364},\\then frozen at\\$n{=}1020$};
 
   % metagross trajectory
   \draw[bad,line width=1.4pt]
@@ -540,7 +531,7 @@ which contains 50.}
   \node[anchor=south,text=bad,font=\scriptsize,align=center] at (4.20,4.62)
     {\textbf{peak 47.904}, briefly rank 1};
   \node[anchor=west,text=bad,font=\scriptsize,align=left] at (9.42,0.70)
-    {\textbf{39.289}, rank 8};
+    {\textbf{39.289}, and\\still falling};
   \node[anchor=east,text=bad,font=\scriptsize] at (8.20,1.15)
     {down 8.615 from the peak};
   \node[anchor=north east,text=neutral,font=\scriptsize,align=right] at (10.1,5.05)
@@ -548,11 +539,172 @@ which contains 50.}
 \end{tikzpicture}
 \end{center}
 \vspace{-0.6em}
-\begin{alertblock}{Same search code. One changed variable.}
-{\footnotesize Two container lines: league move budget 150 to 185 ms, internal move budget 35 to 30 ms.
-metagross shipped as a \textbf{separate entry}, so metang is a control and not a replacement.
-Our gate cleared the change. The league did not. \textbf{We did not isolate the mechanism.}}
+\begin{alertblock}{Same search code. Two environment lines.}
+{\footnotesize League move budget 150 to 185 ms, internal move budget 35 to 30 ms. metagross shipped as a
+\textbf{separate entry}, so metang kept playing on the old settings and held its rating over this window.
+That is why we looked at the budget first. It was the wrong place to look, and metang was not a control.
+By 2026-09-03 metagross is near 34.3 and metang has collapsed too.}
 \end{alertblock}
+\end{frame}
+
+% =============================================================================
+\section{Diagnosis}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{What we ruled out, with evidence}
+\vspace{0.5em}
+{\small
+\begin{enumerate}\setlength\itemsep{7pt}
+  \item \textbf{The engine's negative-ships validation fix.} A static audit of all nine \texttt{decNum} sites
+        found every path clamped. A live run through the patched engine produced \textbf{zero} rejected actions
+        over four games.
+  \item \textbf{A worker-pool leak.} \texttt{nWorkers=1} in the shipped config, and \texttt{ensurePool()} is
+        never called. There is no pool to leak.
+  \item \textbf{Machine contention.} Local emulation put \textbf{0 of 3200} moves over the 200 ms wall, worst
+        end to end 172.5 ms.
+\end{enumerate}}
+\vspace{0.8em}
+{\footnotesize\color{neutral} Three plausible stories, three measurements, three dead ends. What was left was the
+one variable we could not see from outside: how long the container had been alive.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{Diagnosis: the move budget came from a process-global counter}
+\vspace{-0.4em}
+\renewcommand{\arraystretch}{1.05}
+\begin{center}
+{\scriptsize\ttfamily
+\begin{tabular}{@{}l@{\hspace{1.2em}}l@{}}
+\rmfamily\color{neutral}\scriptsize server/TwoPhaseRheaAgent.kt & \\
+private val gamesInProcess = AtomicInteger(0) & \rmfamily\color{bad}\textbf{never reset except on container restart} \\
+inRampWindow = gameIdx <= rampAfterGames & \rmfamily\color{neutral} rampAfterGames = 12 \\
+budget = if (inRampWindow) qualifierBudgetMs else leagueBudgetMs & \rmfamily\color{neutral} 30 ms, else 185 ms \\
+\end{tabular}}
+\end{center}
+\vspace{0.1em}
+{\footnotesize The counter lives in the process, not in the game. Restart often and the agent re-enters the safe
+30 ms window and looks fine. Restart rarely and it passes 12 permanently, misses the 50 ms deadline on every move,
+and returns \texttt{doNothing}. The log says it plainly:}
+\vspace{0.15em}
+\begin{center}
+{\scriptsize\ttfamily\color{good}[two-phase] game \#1 budget=30ms (ramp window (game 1 of 12))}\\[0.1em]
+{\scriptsize\ttfamily\color{bad}[two-phase] game \#13 budget=185ms (league regime)}
+\end{center}
+\vspace{0.15em}
+\begin{center}
+{\scriptsize
+\begin{tabular}{@{}lcc@{\hspace{2.2em}}cc@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{metagross}\ \ ramp 12, 185 ms} & \multicolumn{2}{c}{\textbf{jasmines-metagross}\ \ ramp 0, 45 ms} \\
+\cmidrule(r){2-3}\cmidrule(l){4-5}
+games & wins & timeouts & wins & timeouts \\
+\midrule
+1--8   & 8/8 & 2 & 8/8 & 7 \\
+9--16  & \textcolor{bad}{4/8} & \textcolor{bad}{7{,}226} & 8/8 & 15 \\
+17--24 & \textcolor{bad}{0/8} & \textcolor{bad}{15{,}469} & 8/8 & 5 \\
+\midrule
+total & \textcolor{bad}{\textbf{12/24}} & \textcolor{bad}{\textbf{22{,}697}} & \textbf{24/24} & \textbf{27} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{0.1em}
+{\footnotesize\color{neutral} Official runner, 50 ms deadline, same container throughout each arm, both against greedy.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The same defect, independently, on a second agent}
+\vspace{-0.3em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.80,transform shape]
+  \draw[neutral,line width=0.8pt] (-0.2,0) -- (10.1,0);
+  \draw[neutral,line width=0.8pt] (0,0) -- (0,5.1);
+  \foreach \v in {38,40,42,44,46}{
+    \pgfmathsetmacro\yy{(\v-37)*0.5}
+    \draw[neutral] (-0.1,\yy) -- (0.1,\yy);
+    \node[text=neutral,font=\tiny,left] at (-0.12,\yy) {\v};}
+  \node[text=neutral,font=\tiny,rotate=90] at (-0.75,2.5) {TrueSkill $\mu$};
+  \node[text=neutral,font=\tiny,below] at (5.0,-0.35) {consecutive league rebuilds, 2026-09-03};
+
+  \draw[bad,line width=1.4pt]
+    (0,4.682) -- (0.68,4.418) -- (1.36,4.062) -- (2.04,3.878) -- (2.72,3.360) --
+    (3.40,2.856) -- (4.08,2.587) -- (4.76,2.213) -- (5.44,1.887) -- (6.12,1.750) --
+    (6.80,1.538) -- (7.48,1.258) -- (8.16,0.934) -- (8.84,0.618) -- (9.52,0.263);
+  \foreach \x/\y in {0/4.682, 0.68/4.418, 1.36/4.062, 2.04/3.878, 2.72/3.360,
+                     3.40/2.856, 4.08/2.587, 4.76/2.213, 5.44/1.887, 6.12/1.750,
+                     6.80/1.538, 7.48/1.258, 8.16/0.934, 8.84/0.618, 9.52/0.263}{
+    \fill[bad] (\x,\y) circle (2.0pt);}
+  \node[anchor=west,text=ours,font=\scriptsize,align=left] at (0.22,4.86)
+    {\textbf{46.364} at $n{=}1020$, rank 2, after two frozen days};
+  \node[anchor=east,text=bad,font=\scriptsize,align=right] at (9.36,0.30)
+    {\textbf{37.526} at $n{=}1440$, rank 11};
+  \node[anchor=east,text=bad,font=\scriptsize] at (7.6,2.35) {every rebuild down};
+\end{tikzpicture}
+\end{center}
+\vspace{-0.3em}
+\begin{alertblock}{Prediction first, observation second}
+{\footnotesize metang sat frozen at $n{=}1020$ for two days. We predicted that a resumed container would age past
+12 games and that metang would fall the same way. The scheduler resumed it on 2026-09-03 and it lost \textbf{8.8}
+rating points in about seven hours. Same defect at 150 ms instead of 185 ms. metang was never immune. It had
+simply never aged past the window inside one container.}
+\end{alertblock}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The fix deletes the signal, and costs nothing}
+\vspace{0.5em}
+\begin{center}
+{\normalsize\ttfamily AGENT\_RAMP\_AFTER\_GAMES=0}
+\end{center}
+\vspace{0.4em}
+{\small The budget now depends only on \texttt{params.maxTicks}, which is a property of the game.
+Nothing in the agent's behaviour depends on the container any more. The league budget was lowered to 45 ms
+at the same time.}
+\vspace{0.7em}
+\begin{block}{What that budget reduction costs}
+{\footnotesize \textbf{Nothing measurable.} 45 ms against 150 ms is \textbf{30/60 = 50.0\%}, 95\% CI [37.7, 62.3],
+60 mirrored games on the official runner on a quiet box. The budget size was never the problem. The two settings
+play the same.}
+\end{block}
+\vspace{0.4em}
+{\footnotesize\color{neutral} The shipped entry is the bug fix alone: three environment lines, zero Kotlin changes.
+jasmines-metagross, issue \#195, commit 44ef48b, filed after the deadline on the organiser's explicit invitation.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
+\begin{frame}{The gate's last call: parallel search, rejected}
+\vspace{0.4em}
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,scale=0.95,transform shape]
+  \draw[neutral,line width=0.8pt] (0,0) -- (10.6,0);
+  \foreach \w in {40,50,60,70,80}{
+    \pgfmathsetmacro\xx{(\w-32)*0.212}
+    \draw[neutral] (\xx,-0.1) -- (\xx,0.1);
+    \node[text=neutral,font=\tiny,below] at (\xx,-0.1) {\w\%};}
+  \draw[good,line width=1pt,densely dashed] (3.816,-0.15) -- (3.816,3.3);
+  \node[text=good,font=\tiny,anchor=south] at (3.816,3.32) {50\%};
+  \draw[bad,line width=1pt,densely dashed] (7.632,-0.15) -- (7.632,2.4);
+  \node[text=bad,font=\tiny,anchor=south] at (7.632,2.42) {screen bar 65\%};
+  % rows: label / win / lo / hi / y / colour
+  \foreach \lbl/\w/\lo/\hi/\y/\c in {
+      {threads=2, screen, 40 games}/70.0/54.6/81.9/2.9/good,
+      {threads=2, confirm, 120 games}/55.0/46.1/63.6/2.1/bad,
+      {threads=4, 40 games}/47.5/32.9/62.5/1.3/neutral,
+      {threads=4 + epochs, 40 games}/52.5/37.5/67.1/0.5/neutral}{
+    \pgfmathsetmacro\cx{(\w-32)*0.212}
+    \pgfmathsetmacro\lx{(\lo-32)*0.212}
+    \pgfmathsetmacro\hx{(\hi-32)*0.212}
+    \draw[\c,line width=1.6pt] (\lx,\y) -- (\hx,\y);
+    \fill[\c] (\cx,\y) circle (2.6pt);
+    \node[anchor=east,text=ink,font=\tiny] at (-0.25,\y) {\lbl};}
+\end{tikzpicture}
+\end{center}
+\vspace{0.3em}
+\begin{block}{This is the gate working}
+{\footnotesize Two threads passed a 40-game screen at \textbf{70.0\%} [54.6, 81.9]. That is exactly the kind of
+number a single-stage pipeline ships. The 120-game confirm on a fresh seed returned \textbf{55.0\%} [46.1, 63.6],
+which contains 50, so it was rejected. Four threads was null at 47.5\%, and four threads with more epochs was
+null at 52.5\%. Seven previously rejected changes, re-tested at the new 45 ms budget, were all null as well.}
+\end{block}
 \end{frame}
 
 % =============================================================================
@@ -565,16 +717,20 @@ Our gate cleared the change. The league did not. \textbf{We did not isolate the 
 \begin{enumerate}\setlength\itemsep{5pt}
   \item \textbf{The gate is the contribution, not the generator.} Thresholds written down first,
         a calibrated self-play null at 49.06\% ($p=0.78$), fresh-seed confirmation.
-        388 screens, 8 passes, 0 promotions.
+        388 screens, 8 passes, 0 promotions, and a 70\% screen killed on its confirm at the very end.
   \item \textbf{Re-price, do not re-search.} Nine generations, every accepted change a change to how
         the board is priced. None touched the search operator or the action vocabulary.
   \item \textbf{Model confidence carries no information.} $r=0.064$ over 388 screens, and the best
         screen confirmed worst. Generate with the model. Decide in the arena.
-  \item \textbf{A calibrated gate is necessary and it was not sufficient.} Every local measurement
-        cleared the budget change. The league rejected it anyway, and we cannot yet say why.
-        The league was the only fully trustworthy instrument we had.
+  \item \textbf{A calibrated gate is necessary and it was not sufficient.} The gate measures strength.
+        Our defect was not in strength, it was in the execution environment: the agent read its move budget
+        from a process-global game counter, so its play depended on how long its container had been alive.
+        Every arm of every A/B ran the same defective code, so no A/B could see it.
+  \item \textbf{We found it by reading logs.} One line saying \texttt{budget=30ms} and a later line saying
+        \texttt{budget=185ms} in the same run. A controlled A/B then proved it, and the same collapse
+        reproduced on a second agent exactly as predicted.
 \end{enumerate}}
-\vspace{0.6em}
+\vspace{0.4em}
 \begin{center}{\large Questions}\end{center}
 \end{frame}
 
@@ -638,15 +794,16 @@ two times in three, and it almost never promotes noise. At these sample sizes th
         competition first. The claim here is the acceptance test, not the generator.
   \item \textbf{The law was in the prompt.} Proposals were conditioned on the pricing-basis rule the
         results then confirm, so the law's record is not an independent test of it.
-  \item \textbf{The budget regression is unexplained.} Local measurement cleared the change and the
-        league rating fell from 47.904 to 39.289. Contention emulation did not reproduce it. We have
-        no mechanism, only the effect.
-  \item \textbf{One changed variable is not one changed cause.} Two env lines moved together, and the
-        two entries were rated over different opponents and match counts.
+  \item \textbf{Every rating we hold is a rating of defective code.} All 11 of our ranked entries were built
+        before the fix, so all 11 carry the counter. The strength results in this talk describe an agent that
+        was intermittently playing at a budget it could not meet.
+  \item \textbf{The fix is not yet proven in the league.} The A/B is decisive locally and metang reproduced the
+        defect independently, but the corrected entry was filed after the deadline and does not appear in this
+        board snapshot.
   \item \textbf{The local league is not the official field.} Two rivals are our own reconstructions,
         and several board entries have no public code. Only the ordering among listed agents is meaningful.
-  \item \textbf{The board is a snapshot.} The league was still running on 2026-09-01, so every rating
-        quoted here can still move.
+  \item \textbf{The board is a snapshot.} The league was still running on 2026-09-03, entries are still
+        degrading as they play, and nothing quoted here is a final standing.
   \item \textbf{Cross-concurrency runs are not bit-reproducible.} Every number is quoted with its concurrency.
 \end{itemize}}
 \end{frame}
