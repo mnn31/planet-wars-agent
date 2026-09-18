@@ -65,7 +65,7 @@
 \subtitle{Planet Wars RTS, IEEE Conference on Games 2026}
 \author[Gupta]{Manan Gupta}
 \institute[Harker]{The Harker School, San Jose}
-\date[CoG 2026]{Board snapshot 2026-09-02 22:43\,UTC}
+\date[CoG 2026]{Board snapshot 2026-09-17 19:14\,UTC}
 
 \begin{document}
 
@@ -76,7 +76,7 @@
 \vspace{0.6em}
 \begin{center}
 \begin{center}
-\lineagepic{metang}{1.55cm}{metang}\hspace{0.6em}\raisebox{0.62cm}{\color{neutral}$\longrightarrow$}\hspace{0.6em}\lineagepic{metagross}{1.55cm}{jasmines-\\metagross}
+\lineagepic{metang}{1.35cm}{metang}\hspace{0.45em}\raisebox{0.55cm}{\color{neutral}$\longrightarrow$}\hspace{0.45em}\lineagepic{metagross}{1.35cm}{metagross}\hspace{0.45em}\raisebox{0.55cm}{\color{neutral}$\longrightarrow$}\hspace{0.45em}\lineagepic{metagross}{1.35cm}{jasmines-\\metagross}
 \end{center}
 \vspace{0.9em}
 {\color{ours}\LARGE\textbf{metang}}\\[0.3em]
@@ -88,22 +88,22 @@
 \begin{center}
 {\scriptsize
 \begin{tabular}{@{}rlr@{\hskip 1.6em}rlr@{}}
-\multicolumn{6}{@{}c@{}}{\color{neutral}\textbf{11 entries on the spring-2026 league, all from one lineage}}\\[0.35em]
+\multicolumn{6}{@{}c@{}}{\color{neutral}\textbf{12 entries on the spring-2026 league, all from one lineage}}\\[0.35em]
 \toprule
 \textbf{\#} & \textbf{agent} & \textbf{$\mu$} & \textbf{\#} & \textbf{agent} & \textbf{$\mu$} \\
 \midrule
-\textbf{2}  & \textbf{metang}     & \textbf{46.364} & 8  & mega-heracross & 39.272 \\
-\textbf{4}  & \textbf{beldum}     & \textbf{43.010} & 11 & masked-royal   & 38.155 \\
-6  & onix                & 39.586 & 12 & incineroar-z   & 37.107 \\
-7  & wolfes-incineroar   & 39.303 & 18 & incineroar     & 33.550 \\
-15 & metagross           & 35.087 & 23 & torracat       & 29.737 \\
-   &                     &        & 34 & litten         & 23.953 \\
+\textbf{2}  & \textbf{metagross}  & \textbf{45.555} & 12 & masked-royal   & 38.230 \\
+\textbf{3}  & \textbf{metang}     & \textbf{45.429} & 13 & incineroar-z   & 37.064 \\
+5  & beldum              & 43.193 & 17 & incineroar     & 33.550 \\
+7  & onix                & 39.762 & 21 & torracat       & 29.737 \\
+9  & mega-heracross      & 39.449 & 32 & litten         & 23.953 \\
+10 & wolfes-incineroar   & 39.388 & 61 & jasmines-metagross & \textit{unraced} \\
 \bottomrule
 \end{tabular}}
 \end{center}
 \vspace{0.3em}
 {\footnotesize\color{neutral}\centering
-Official league board, 2026-09-02 22:43\,UTC, 60 ranked entries. TrueSkill, ranked by $\mu-3\sigma$.\par}
+Official league board, 2026-09-17 19:14\,UTC, 61 ranked entries. TrueSkill, ranked by $\mu-3\sigma$.\par}
 \end{frame}
 
 % =============================================================================
@@ -172,12 +172,12 @@ Champion configuration, verbatim:\\
       0/litten/{}/23.95,
       1/torracat/{reinforce}/29.74,
       2/incineroar/{horizon 42}/33.55,
-      3/incineroar-z/{\textbf{sizeFloor}}/37.11,
-      4/masked-royal/{\textbf{squash}}/38.16,
-      5/wolfes/{\textbf{projectDef}}/39.30,
-      6/onix/{speed only}/39.59,
-      7/beldum/{\textbf{staging, guards}}/43.01,
-      8/metang/{\textbf{guardReturn}}/46.36}{
+      3/incineroar-z/{\textbf{sizeFloor}}/37.06,
+      4/masked-royal/{\textbf{squash}}/38.23,
+      5/wolfes/{\textbf{projectDef}}/39.39,
+      6/onix/{speed only}/39.76,
+      7/beldum/{\textbf{staging, guards}}/43.19,
+      8/metang/{\textbf{guardReturn}}/45.43}{
     \node[lstep] (s\i) at (\i*1.36, \i*0.40) {\name};
     \node[text=neutral,font=\tiny,anchor=south] at (\i*1.36, \i*0.40+0.28) {\mech};
     \node[text=ours,font=\tiny,anchor=north] at (\i*1.36, \i*0.40-0.24) {\mu};}
@@ -185,7 +185,7 @@ Champion configuration, verbatim:\\
   \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,7}{
     \draw[ours,line width=0.8pt] (s\i.east) -- (\j*1.36-0.60, \i*0.40) -- (s\j.south west);}
   \node[text=neutral,font=\tiny,anchor=west] at (0.9,4.35)
-    {figures under each step are the live board $\mu$, 2026-09-02 22:43\,UTC};
+    {figures under each step are the live board $\mu$, 2026-09-17 19:14\,UTC};
 \end{tikzpicture}
 \end{center}
 \vspace{0.2em}
@@ -228,7 +228,7 @@ None changed the search operator. None added an action to the vocabulary.}
 \vspace{-0.1em}
 {\footnotesize About \textbf{1{,}600} iterations across the campaign. A handful survived, and each survivor
 became a shipped generation. Every threshold was written down before the confirming data existed.\\[0.25em]
-\color{neutral} Prior art: the WCCI 2026 winner (the \texttt{anti} entries, ranks 7, 11, 15 and 17 on this board)
+\color{neutral} Prior art: the WCCI 2026 winner (the \texttt{anti} entries, ranks 8, 11, 14 and 16 on this board)
 published an LLM-mutation loop for this competition first. Our contribution is the acceptance gate, not the loop.\par}
 \end{frame}
 
@@ -324,7 +324,7 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
   % metang FROZEN at 46.364 since 2026-09-01 02:45Z, n=1020 -- NOT a control
   \draw[neutral,line width=1.0pt,dotted] (0,3.673) -- (10.6,3.673);
   \node[text=neutral,font=\tiny,anchor=west] at (0.15,3.90)
-    {\textbf{metang} 46.364, frozen at n{=}1020, not playing};
+    {\textbf{metang} 46.364, frozen, not playing};
   \node[text=neutral,font=\tiny,anchor=east] at (10.55,3.90) {not a control};
 
   % metagross run 1 (pre-reset)
@@ -350,21 +350,22 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
     \coordinate (q\n) at (\qx,\qy);}
   \draw[ours,line width=1.2pt,dashed] (q540) -- (q620) -- (q700) -- (q800) -- (q960);
   \foreach \n in {540,620,700,800,960}{\fill[ours] (q\n) circle (1.8pt);}
-  \node[text=ours,font=\tiny,anchor=south west] at (4.60,3.60) {run 2, after the reset};
-  \node[text=ours,font=\tiny,anchor=west] at (10.10,1.42) {\textbf{35.09}};
+  \node[text=ours,font=\tiny,anchor=south] at (7.3,3.0) {run 2, after the reset};
+  \node[text=ours,font=\tiny,anchor=north east] at (10.55,1.15) {\textbf{35.09}};
 \end{tikzpicture}
 \end{center}
 \vspace{-0.3em}
-\begin{block}{What we can and cannot say}
+\begin{block}{Two declines, and a comparison that looked cleaner than it was}
 {\scriptsize metagross is metang with two container lines changed: league budget 150\,ms to 185\,ms, qualifier
-35\,ms to 30\,ms. The local evidence was never significant: 52.7\% [47.0, 58.2] over 300 games contains 50.
-On the league it lost rating at every rebuild after its peak, to 28.45. The league was \textbf{reset} on
-2026-09-02; metagross re-seeded at 45.69 and declined again to 35.09. \textbf{Two declines across a reset.}\par
+35\,ms to 30\,ms. The local evidence was never significant: doubling rollouts scored 52.7\% [47.0, 58.2] over
+300 games, an interval that contains 50. On the league it lost rating at every rebuild after its peak, down to
+28.45. The league was \textbf{reset} on 2026-09-02; metagross re-seeded at 45.69 and declined again, to 35.09.
+\textbf{Two declines, same code, same variable, across an independent reset.}\par
 \vspace{0.25em}
-\textbf{metang is not a control.} Its match count has been frozen at 1020 since 2026-09-01 02:45\,UTC, so it has
-not played under the current engine or since the reset. \textbf{The mechanism is not isolated}: contention
-emulation did not reproduce it, and the action-validation fix is ruled out. At 45\,ms versus 150\,ms the agent
-scored 50.0\% [37.7, 62.3] over 60 games, so extra budget buys no measurable strength here.\par}
+\textbf{metang could not serve as a control here.} Its match count was frozen at 1020 from 2026-09-01, so it
+was not playing under the same conditions as metagross -- the apparent comparison was really one active agent
+against a stopped clock. The cause turned out not to be the budget size at all. The next slide identifies
+it.\par}
 \end{block}
 \end{frame}
 
@@ -409,6 +410,38 @@ Parallel search was tested and \textbf{rejected}. \texttt{threads=2} passed a 40
 70.0\% [54.6, 81.9] and then failed its 120-game confirm on a fresh seed at 55.0\% [46.1, 63.6].
 The screen was the same mirage the gate exists to catch. \textbf{jasmines-metagross is the bug fix
 alone: three environment lines, zero code changes.}\par}
+\end{block}
+\end{frame}
+
+% =============================================================================
+% 8. WHERE THINGS STAND
+% -----------------------------------------------------------------------------
+\begin{frame}{Where things stand, 2026-09-18}
+\vspace{0.3em}
+\begin{center}
+{\scriptsize
+\begin{tabular}{@{}rlrr@{}}
+\toprule
+\textbf{\#} & \textbf{agent} & \textbf{$\mu$} & \textbf{matches} \\
+\midrule
+\textbf{2} & \textbf{metagross} & \textbf{45.555} & 2{,}009 \\
+\textbf{3} & \textbf{metang}    & \textbf{45.429} & 2{,}647 \\
+5          & beldum             & 43.193           & 980 \\
+61         & jasmines-metagross & \textit{unrated} & \textbf{0} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\vspace{0.6em}
+\begin{block}{The league recovered. Our fix has not been tested by it.}
+{\scriptsize The league has since resumed ordinary operation, and both legacy entries recovered:
+metagross and metang are essentially tied for rank 2, within 0.13 of each other and 4.05 behind
+the leader. That recovery is \textbf{consistent with} the diagnosis on the previous slide --
+frequent container resets keep the counter inside its safe window -- though we have not confirmed
+what changed operationally, and we make no stronger claim than that.\par
+\vspace{0.3em}
+\textbf{jasmines-metagross} passed its qualifier cleanly (100\%, zero timeouts) and is accepted,
+but has not yet been scheduled by the league: zero matches to date. It carries no rating, good or
+bad, until it plays.\par}
 \end{block}
 \end{frame}
 
