@@ -34,15 +34,16 @@
 \usepackage{tikz}
 \usepackage{graphicx}
 % --- lineage pictures -------------------------------------------------------
-% \lineagepic{file}{width}{caption}  renders figures/<file> if it exists, and a
-% labelled placeholder box if it does not, so the deck always compiles.
+% \lineagepic{file}{height}{caption}  renders figures/<file> at that height if it
+% exists, and a labelled placeholder box if it does not, so the deck always compiles.
+% Sized by height so a row of mixed aspect ratios sits on one baseline.
 \newcommand{\lineagepic}[3]{%
   \IfFileExists{figures/#1.jpg}%
-    {\includegraphics[width=#2]{figures/#1.jpg}}%
+    {\includegraphics[height=#2]{figures/#1.jpg}}%
     {\IfFileExists{figures/#1.png}%
-      {\includegraphics[width=#2]{figures/#1.png}}%
+      {\includegraphics[height=#2]{figures/#1.png}}%
       {\IfFileExists{figures/#1.jpeg}%
-        {\includegraphics[width=#2]{figures/#1.jpeg}}%
+        {\includegraphics[height=#2]{figures/#1.jpeg}}%
         {\fbox{\parbox[c][#2][c]{#2}{\centering\tiny\color{neutral}#3}}}}}%
 }
 \usepackage{amsmath}
@@ -76,13 +77,13 @@
 \vspace{0.6em}
 \begin{center}
 \begin{center}
-\lineagepic{metang}{1.35cm}{metang}\hspace{0.45em}\raisebox{0.55cm}{\color{neutral}$\longrightarrow$}\hspace{0.45em}\lineagepic{metagross}{1.35cm}{metagross}\hspace{0.45em}\raisebox{0.55cm}{\color{neutral}$\longrightarrow$}\hspace{0.45em}\lineagepic{metagross}{1.35cm}{jasmines-\\metagross}
+\lineagepic{metang}{1.25cm}{metang}\hspace{0.55em}\raisebox{0.5cm}{\color{neutral}$\longrightarrow$}\hspace{0.55em}\lineagepic{metagross}{1.25cm}{metagross}\hspace{0.55em}\raisebox{0.5cm}{\color{neutral}$\longrightarrow$}\hspace{0.55em}\raisebox{0.44cm}{\footnotesize\color{ours}\textbf{jasmines-metagross}}
 \end{center}
 \vspace{0.9em}
 {\color{ours}\LARGE\textbf{metang}}\\[0.3em]
 {\color{ours}\large a gated evolutionary RHEA agent}\\[0.9em]
 {\small Manan Gupta \quad\textperiodcentered\quad The Harker School, San Jose}\\[0.3em]
-{\footnotesize\color{neutral} Planet Wars RTS \quad\textperiodcentered\quad IEEE Conference on Games 2026}
+{\footnotesize\color{neutral} Planet Wars RTS \quad\textperiodcentered\quad IEEE Conference on Games 2026 \quad\textperiodcentered\quad mnn@yogins.com}
 \end{center}
 \vspace{1.1em}
 \begin{center}
@@ -97,20 +98,24 @@
 5  & beldum              & 43.193 & 17 & incineroar     & 33.550 \\
 7  & onix                & 39.762 & 21 & torracat       & 29.737 \\
 9  & mega-heracross      & 39.449 & 32 & litten         & 23.953 \\
-10 & wolfes-incineroar   & 39.388 & 61 & jasmines-metagross & \textit{unraced} \\
+10 & wolfes-incineroar   & 39.388 & 61 & jasmines-metagross & \textit{unrated} \\
 \bottomrule
 \end{tabular}}
 \end{center}
 \vspace{0.3em}
 {\footnotesize\color{neutral}\centering
-Official league board, 2026-09-17 19:14\,UTC, 61 ranked entries. TrueSkill, ranked by $\mu-3\sigma$.\par}
+Official league board, 2026-09-17 19:14\,UTC, 61 ranked entries. TrueSkill; ranks are by $\mu-3\sigma$, values shown are $\mu$. The league is live and ranks move.\par}
 \end{frame}
 
 % =============================================================================
 % 2. THE AGENT
 % -----------------------------------------------------------------------------
 \begin{frame}{The agent: rolling-horizon evolutionary search}
-\vspace{-0.4em}
+\vspace{-0.3em}
+{\scriptsize\textbf{The game.} Two players hold planets that grow ships every tick. A move sends part of one planet's
+garrison to another; arriving ships reinforce a friendly planet or capture a weaker one. A player with no planets
+left loses; otherwise the game runs to 2{,}000 ticks. Real time, 50\,ms per decision, randomly sampled maps.\par}
+\vspace{0.15em}
 \begin{center}
 \begin{tikzpicture}[font=\scriptsize,scale=0.86,transform shape,
     st/.style={draw=ours,fill=ours!8,rounded corners=3pt,line width=0.8pt,align=center,
@@ -123,7 +128,7 @@ Official league board, 2026-09-17 19:14\,UTC, 61 ranked entries. TrueSkill, rank
   \node[st,fill=ours!20] (m) at (11.4,0) {\textbf{5. Mutate}\\{\tiny keep the best,}\\{\tiny perturb, repeat}};
   \foreach \x/\y in {g/d,d/r,r/v,v/m}{\draw[fl] (\x) -- (\y);}
   \draw[fl,ours] (m.south) -- ++(0,-0.5) -| (g.south);
-  \node[text=ours,font=\tiny] at (5.7,-0.95) {repeat until the move budget is spent};
+  \node[text=ours,font=\tiny,fill=white,inner sep=1.5pt] at (5.7,-0.975) {repeat until the move budget is spent};
   \node[text=neutral,font=\tiny,align=center] at (8.55,-1.62)
     {beyond the 42 searched ticks, a fixed 160-tick heuristic tail finishes the rollout};
 \end{tikzpicture}
@@ -157,15 +162,63 @@ Champion configuration, verbatim:\\
 % =============================================================================
 % 3. THE LINEAGE
 % -----------------------------------------------------------------------------
-\begin{frame}{Nine shipped generations, one pattern}
-\vspace{-0.5em}
+\begin{frame}{One lineage: twelve entries in five weeks}
+\vspace{0.1em}
 \begin{center}
-\lineagepic{litten}{2.25cm}{litten}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{incineroar}{1.75cm}{wolfes-\\incineroar}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{metang}{2.25cm}{metang}\hspace{0.35em}{\color{neutral}$\rightarrow$}\hspace{0.35em}\lineagepic{metagross}{2.25cm}{metagross}\\[0.15em]
-{\tiny\color{neutral}Each shipped generation takes the next name in its evolution line. A trainer's possessive or a Mega form is reserved for a version that measurably beat its predecessor.}
+\begin{tikzpicture}[font=\tiny]
+  % submission-order timeline; x positions leave room for the four images above the line
+  \draw[neutral,line width=0.9pt,-{Stealth[length=2.2mm]}] (0,0) -- (12.95,0);
+  \foreach \x/\f in {0.62/litten, 2.73/incineroar, 9.78/metang, 11.62/metagross}{
+    \node[anchor=south,inner sep=0pt] at (\x,0.2) {\lineagepic{\f}{1.3cm}{\f}};
+    \draw[neutral!70,line width=0.5pt] (\x,0.03) -- (\x,0.19);}
+  % every entry: dot on the line, name and submission date below, rows alternate
+  \foreach \x/\nm/\dt/\r/\w in {
+      0.62/litten/Jul 31/0/b,      1.65/torracat/Aug 1/1/n,
+      2.73/incineroar/Aug 3/0/b,   3.76/incineroar-z/Aug 3/1/n,
+      4.75/masked-royal/Aug 5/0/n, 5.73/wolfes-incineroar/Aug 5/1/n,
+      6.67/onix/Aug 21/0/n,        7.61/mega-heracross/Aug 21/1/n,
+      8.55/beldum/Aug 21/0/n,      9.78/metang/Aug 22/1/b,
+      11.62/metagross/Aug 30/0/b,  12.64/jasmines-metagross/Sep 3/1/n}{
+    \fill[ours] (\x,0) circle (1.6pt);
+    \pgfmathsetmacro\yy{-0.30-\r*0.40}
+    \if\w b
+      \node[anchor=north,text=ours,inner sep=1pt] at (\x,\yy) {\textbf{\nm}};
+    \else
+      \node[anchor=north,text=ink,inner sep=1pt] at (\x,\yy) {\nm};
+    \fi
+    \node[anchor=north,text=neutral,inner sep=0pt,font=\fontsize{4.5}{5}\selectfont] at (\x,\yy-0.25) {\dt};}
+\end{tikzpicture}\\[0.1em]
+{\tiny\color{neutral}All twelve entries in submission order. Each shipped generation takes the next name in its evolution line.}
 \end{center}
-\vspace{-0.35em}
+\vspace{0.5em}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.31\textwidth}
+{\scriptsize\textbf{\color{ours}Jul 31 to Aug 5: hand-gated RHEA}\\[0.15em]
+litten and five gated successors: a rolling-horizon evolutionary agent, each change accepted only
+after a pre-registered head-to-head against its predecessor.\par}
+\end{column}
+\hfill
+\begin{column}{0.33\textwidth}
+{\scriptsize\textbf{\color{ours}Aug 21 to 22: the factory behind the gate}\\[0.15em]
+An LLM mutation loop produced beldum and then metang, the converged local optimum. Alongside it,
+an engine-speed build (onix) and a distilled policy network (mega-heracross).\par}
+\end{column}
+\hfill
+\begin{column}{0.31\textwidth}
+{\scriptsize\textbf{\color{ours}Aug 30 to Sep 3: budget variants}\\[0.15em]
+metagross and jasmines-metagross are metang with container environment lines changed and no code
+changes. Those two are the second half of this deck.\par}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =============================================================================
+% 3b. THE STAIRCASE
+% -----------------------------------------------------------------------------
+\begin{frame}{Eight gated wins on one baseline, one pattern}
+\vspace{-0.2em}
 \begin{center}
-\begin{tikzpicture}[font=\tiny,scale=0.82,transform shape,
+\begin{tikzpicture}[font=\tiny,scale=0.9,transform shape,
     lstep/.style={draw=ours,fill=ours!12,line width=0.9pt,minimum width=1.20cm,
                   minimum height=0.42cm,inner sep=1pt}]
   \foreach \i/\name/\mech/\mu in {
@@ -184,15 +237,17 @@ Champion configuration, verbatim:\\
   \node[text=neutral,font=\tiny,anchor=north,align=center] at (0,-0.66) {RHEA\\FastSim};
   \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,7}{
     \draw[ours,line width=0.8pt] (s\i.east) -- (\j*1.36-0.60, \i*0.40) -- (s\j.south west);}
-  \node[text=neutral,font=\tiny,anchor=west] at (0.9,4.35)
-    {figures under each step are the live board $\mu$, 2026-09-17 19:14\,UTC};
+  \node[text=neutral,font=\tiny,anchor=west,align=left] at (6.2,0.75)
+    {figures under each step are the live board $\mu$,\\2026-09-17 19:14\,UTC.\\[0.3em]
+     mega-heracross (rank 9) is a distilled policy\\network, not a RHEA generation, and is omitted.};
 \end{tikzpicture}
 \end{center}
 \vspace{0.2em}
 \begin{exampleblock}{The pattern}
-{\footnotesize Every gated win changed \alert{how the board is priced}: which planets are targeted, how a
-target's defence at arrival is computed, or what an existing gene decodes to in a dead or under-sized case.
-None changed the search operator. None added an action to the vocabulary.}
+{\footnotesize Seven of the eight gated wins changed \alert{how the board is priced}: which planets are
+targeted, how a target's defence at arrival is computed, or what an existing gene decodes to in a dead or
+under-sized case. The eighth, onix, changed only the simulator's speed. None changed the search operator, and
+none added an action to the vocabulary.}
 \end{exampleblock}
 \end{frame}
 
@@ -220,14 +275,16 @@ None changed the search operator. None added an action to the vocabulary.}
   \node[text=ink,font=\tiny,anchor=east] at (-3.05,-0.68) {\textbf{548 built}};
   \node[text=ink,font=\tiny,anchor=east] at (-3.05,-1.36) {\textbf{388 screened}};
   \node[text=ink,font=\tiny,anchor=east] at (-3.05,-2.04) {\textbf{8 screen passes}};
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,-2.72) {\textbf{3 confirmed}};
+  \node[text=ink,font=\tiny,anchor=east] at (-3.05,-3.40) {\textbf{0 promoted}};
+  \node[text=neutral,font=\tiny,anchor=south east] at (-3.05,0.32) {final audited run, 13{,}780 games};
   \draw[neutral,densely dotted] (-2.95,0.25) -- (-2.95,-3.55);
-  \node[text=neutral,font=\tiny,anchor=east,align=right] at (-3.05,-3.05)
-    {audited final run:\\936 records, 13{,}780 games,\\\textbf{0 promotions}};
 \end{tikzpicture}
 \end{center}
 \vspace{-0.1em}
-{\footnotesize About \textbf{1{,}600} iterations across the campaign. A handful survived, and each survivor
-became a shipped generation. Every threshold was written down before the confirming data existed.\\[0.25em]
+{\footnotesize Across the whole campaign about \textbf{1{,}600} candidates entered this funnel; a handful
+survived, and each survivor became a shipped generation. The rail on the left is the final audited factory run
+alone: 936 records in, 0 promotions out. Every threshold was written down before the confirming data existed.\\[0.25em]
 \color{neutral} Prior art: the WCCI 2026 winner (the \texttt{anti} entries, ranks 8, 11, 14 and 16 on this board)
 published an LLM-mutation loop for this competition first. Our contribution is the acceptance gate, not the loop.\par}
 \end{frame}
@@ -236,9 +293,9 @@ published an LLM-mutation loop for this competition first. Our contribution is t
 % 5. WHY THE GATE
 % -----------------------------------------------------------------------------
 \begin{frame}{Why the gate: the objective is very noisy}
-\vspace{-0.5em}
+\vspace{-0.6em}
 \begin{center}
-\begin{tikzpicture}[font=\scriptsize,scale=0.68,transform shape]
+\begin{tikzpicture}[font=\scriptsize,scale=0.62,transform shape]
   \draw[neutral,line width=0.8pt] (0,0) -- (11.4,0);
   \foreach \w in {30,40,50,60,70}{
     \pgfmathsetmacro\xx{(\w-24)*0.224}
@@ -285,19 +342,20 @@ published an LLM-mutation loop for this competition first. Our contribution is t
 {\scriptsize
 \begin{tabular}{@{}lrr@{}}
 \toprule
-\textbf{candidate} & \textbf{screen 40g} & \textbf{confirm 120g} \\
+\textbf{candidate} & \textbf{screen 40g} & \textbf{confirm, vs champion} \\
 \midrule
 tailscan-66  & 67.5\%          & \textcolor{good}{$+3.5$ pp} \\
 sol staging  & 70.0\%          & \textcolor{good}{$+0.2$ pp} \\
 c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
 \bottomrule
-\end{tabular}}
+\end{tabular}\\[0.2em]
+{\tiny\color{neutral}120-game confirms vs the champion's own 63.1\%; tailscan pooled over two.}}
 \end{block}
 \end{column}
 \end{columns}
 \vspace{0.1em}
-{\scriptsize\color{neutral} Under that noise floor a single 40-game screen at a 65\% bar promotes noise about
-4\% of the time. Generate with the model. Decide in the arena.\par}
+{\scriptsize\color{neutral} Under that floor a 40-game screen at a 65\% bar promotes noise about 4\% of the time.
+Generate with the model; decide in the arena.\par}
 \end{frame}
 
 % =============================================================================
@@ -308,13 +366,13 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
 \begin{center}
 \begin{tikzpicture}[font=\scriptsize,scale=0.72,transform shape]
   % x: league matches 180..980 -> 0..10.4 ; y: mu 28..48.5 -> 0..4.15
-  \draw[neutral,line width=0.8pt] (0,0) -- (10.6,0);
+  \draw[neutral,line width=0.8pt] (0,0) -- (12.85,0);
   \draw[neutral,line width=0.8pt] (0,0) -- (0,4.25);
-  \foreach \n in {200,400,600,800,960}{
+  \foreach \n in {200,400,600,800,1000}{
     \pgfmathsetmacro\xx{(\n-180)*0.0133}
     \draw[neutral] (\xx,-0.1) -- (\xx,0.1);
     \node[text=neutral,font=\tiny,below] at (\xx,-0.1) {\n};}
-  \node[text=neutral,font=\tiny,below] at (5.3,-0.52) {league matches played};
+  \node[text=neutral,font=\tiny,below] at (6.4,-0.52) {league matches played};
   \foreach \m in {30,35,40,45}{
     \pgfmathsetmacro\yy{(\m-28)*0.20}
     \draw[neutral] (-0.1,\yy) -- (0.1,\yy);
@@ -322,10 +380,9 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
   \node[text=neutral,font=\tiny,rotate=90] at (-0.72,2.1) {board $\mu$};
 
   % metang FROZEN at 46.364 since 2026-09-01 02:45Z, n=1020 -- NOT a control
-  \draw[neutral,line width=1.0pt,dotted] (0,3.673) -- (10.6,3.673);
-  \node[text=neutral,font=\tiny,anchor=west] at (0.15,3.90)
-    {\textbf{metang} 46.364, frozen, not playing};
-  \node[text=neutral,font=\tiny,anchor=east] at (10.55,3.90) {not a control};
+  \draw[neutral,line width=1.0pt,dotted] (0,3.673) -- (12.85,3.673);
+  \node[text=neutral,font=\tiny,anchor=east] at (12.8,3.90) {\textbf{metang} 46.364: frozen at 1{,}020 matches, not playing};
+  \node[text=neutral,font=\tiny,anchor=east] at (12.8,3.45) {so not a control};
 
   % metagross run 1 (pre-reset)
   \foreach \n/\m in {200/41.117, 380/47.904, 460/46.857, 500/46.833, 520/46.694,
@@ -340,18 +397,18 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
     \fill[bad] (p\n) circle (1.8pt);}
   \node[text=bad,font=\tiny,anchor=south] at (2.66,4.04) {\textbf{47.904} peak, rank 1};
   \node[text=bad,font=\tiny,anchor=west] at (0.36,2.52) {41.117 debut};
-  \node[text=bad,font=\tiny,anchor=north east] at (10.30,0.35) {\textbf{28.45}};
+  \node[text=bad,font=\tiny,anchor=south west] at (10.45,0.14) {\textbf{28.45}};
   \node[text=bad,font=\tiny,anchor=north east] at (8.60,1.80) {run 1: 185\,ms};
 
   % run 2, after the 2026-09-02 TrueSkill reset
-  \foreach \n/\m in {540/45.692, 620/42.133, 700/39.442, 800/37.850, 960/35.087}{
+  \foreach \n/\m in {540/45.692, 620/42.133, 700/39.442, 780/37.850, 840/36.742, 1120/35.087}{
     \pgfmathsetmacro\qx{(\n-180)*0.0133}
     \pgfmathsetmacro\qy{(\m-28)*0.20}
     \coordinate (q\n) at (\qx,\qy);}
-  \draw[ours,line width=1.2pt,dashed] (q540) -- (q620) -- (q700) -- (q800) -- (q960);
-  \foreach \n in {540,620,700,800,960}{\fill[ours] (q\n) circle (1.8pt);}
+  \draw[ours,line width=1.2pt,dashed] (q540) -- (q620) -- (q700) -- (q780) -- (q840) -- (q1120);
+  \foreach \n in {540,620,700,780,840,1120}{\fill[ours] (q\n) circle (1.8pt);}
   \node[text=ours,font=\tiny,anchor=south] at (7.3,3.0) {run 2, after the reset};
-  \node[text=ours,font=\tiny,anchor=north east] at (10.55,1.15) {\textbf{35.09}};
+  \node[text=ours,font=\tiny,anchor=north] at (12.5,1.28) {\textbf{35.09}};
 \end{tikzpicture}
 \end{center}
 \vspace{-0.3em}
@@ -359,11 +416,12 @@ c661 arrival & \textbf{77.5\%} & \textcolor{bad}{$-0.6$ pp} \\
 {\scriptsize metagross is metang with two container lines changed: league budget 150\,ms to 185\,ms, qualifier
 35\,ms to 30\,ms. The local evidence was never significant: doubling rollouts scored 52.7\% [47.0, 58.2] over
 300 games, an interval that contains 50. On the league it lost rating at every rebuild after its peak, down to
-28.45. The league was \textbf{reset} on 2026-09-02; metagross re-seeded at 45.69 and declined again, to 35.09.
+28.45. The league was \textbf{reset} on 2026-09-02; metagross re-seeded at 45.69 and declined again, to 35.09 by
+1{,}120 matches.
 \textbf{Two declines, same code, same variable, across an independent reset.}\par
 \vspace{0.25em}
 \textbf{metang could not serve as a control here.} Its match count was frozen at 1020 from 2026-09-01, so it
-was not playing under the same conditions as metagross -- the apparent comparison was really one active agent
+was not playing under the same conditions as metagross. The apparent comparison was really one active agent
 against a stopped clock. The cause turned out not to be the budget size at all. The next slide identifies
 it.\par}
 \end{block}
@@ -374,7 +432,7 @@ it.\par}
 % -----------------------------------------------------------------------------
 \begin{frame}{The cause, found: behaviour that depended on container age}
 \vspace{-0.2em}
-{\scriptsize The organiser supplied the missing variable: his round-robin script reset containers
+{\scriptsize The organiser supplied the missing variable: the round-robin script reset containers
 \emph{less often} than the regular league. Our agent chose its move budget from two signals, and one
 was \textbf{process-global}: the first 12 games a container ever played used a safe 30\,ms budget,
 every game after used 185\,ms. Frequent resets kept re-entering the safe window. Infrequent resets
@@ -387,7 +445,7 @@ moves became \texttt{doNothing}.\par}
 \toprule
  & \multicolumn{2}{c}{\textbf{metagross} (ramp 12, 185\,ms)} & \multicolumn{2}{c}{\textbf{jasmines-metagross} (no ramp, 45\,ms)}\\
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}
-games & wins & timeouts & wins & timeouts \\
+games & wins & deadline misses & wins & deadline misses \\
 \midrule
 1--8    & 8/8 & 2      & \textbf{8/8} & 7 \\
 9--16   & 4/8 & 7{,}226  & \textbf{8/8} & 15 \\
@@ -396,13 +454,12 @@ games & wins & timeouts & wins & timeouts \\
 total   & 12/24 & 22{,}697 & \textbf{24/24} & \textbf{27} \\
 \bottomrule
 \end{tabular}}\\[0.3em]
-{\tiny\color{neutral} Official runner, 50\,ms deadline, same container throughout each arm,
-opponent is the greedy heuristic agent.}
+{\tiny\color{neutral} Official runner, 50\,ms deadline, one container per arm, greedy heuristic opponent. A deadline miss is one late move; a game has hundreds.}
 \end{center}
-\vspace{0.2em}
+\vspace{0.05em}
 \begin{block}{What shipped, and what did not}
-{\scriptsize The fix deletes the process-global counter, so the budget now depends only on
-\texttt{maxTicks}, a property of the game rather than of the container. The league budget drops to
+{\scriptsize The fix sets the ramp length to zero, so the counter is never consulted and the budget depends only
+on \texttt{maxTicks}, a property of the game rather than of the container. The league budget drops to
 45\,ms. That reduction costs nothing measurable: 45\,ms versus 150\,ms scored 50.0\% [37.7, 62.3]
 over 60 mirrored games.\par
 \vspace{0.2em}
@@ -416,32 +473,37 @@ alone: three environment lines, zero code changes.}\par}
 % =============================================================================
 % 8. WHERE THINGS STAND
 % -----------------------------------------------------------------------------
-\begin{frame}{Where things stand, 2026-09-18}
-\vspace{0.3em}
+\begin{frame}{Where things stand}
+\vspace{0.1em}
 \begin{center}
 {\scriptsize
 \begin{tabular}{@{}rlrr@{}}
 \toprule
 \textbf{\#} & \textbf{agent} & \textbf{$\mu$} & \textbf{matches} \\
 \midrule
-\textbf{2} & \textbf{metagross} & \textbf{45.555} & 2{,}009 \\
-\textbf{3} & \textbf{metang}    & \textbf{45.429} & 2{,}647 \\
-5          & beldum             & 43.193           & 980 \\
-61         & jasmines-metagross & \textit{unrated} & \textbf{0} \\
+1          & tail-small          & 49.602           & 2{,}177 \\
+\textbf{2} & \textbf{metagross}  & \textbf{45.555}  & 2{,}009 \\
+\textbf{3} & \textbf{metang}     & \textbf{45.429}  & 2{,}647 \\
+4          & tail-warm-start     & 44.660           & 420 \\
+\textbf{5} & \textbf{beldum}     & \textbf{43.193}  & 980 \\
+\textbf{61} & \textbf{jasmines-metagross} & \textit{unrated} & \textbf{0} \\
 \bottomrule
-\end{tabular}}
+\end{tabular}}\\[0.2em]
+{\tiny\color{neutral}Board as of 2026-09-17 19:14\,UTC. TrueSkill; ranks by $\mu-3\sigma$, values shown are $\mu$. Our entries in bold. The league is live and ranks move.}
 \end{center}
-\vspace{0.6em}
-\begin{block}{The league recovered. Our fix has not been tested by it.}
-{\scriptsize The league has since resumed ordinary operation, and both legacy entries recovered:
-metagross and metang are essentially tied for rank 2, within 0.13 of each other and 4.05 behind
-the leader. That recovery is \textbf{consistent with} the diagnosis on the previous slide --
-frequent container resets keep the counter inside its safe window -- though we have not confirmed
-what changed operationally, and we make no stronger claim than that.\par
 \vspace{0.3em}
-\textbf{jasmines-metagross} passed its qualifier cleanly (100\%, zero timeouts) and is accepted,
-but has not yet been scheduled by the league: zero matches to date. It carries no rating, good or
-bad, until it plays.\par}
+\begin{block}{The league recovered. Our fix has not been tested by it.}
+{\scriptsize The league has since resumed ordinary operation, and both legacy entries recovered: metagross and
+metang sit at ranks 2 and 3, separated by 0.13 and 4.05 behind the leader. That recovery is \textbf{consistent
+with} the diagnosis on the previous slide, since frequent container resets keep the counter inside its safe
+window. We have not confirmed what changed operationally, and we make no stronger claim than that.\par
+\vspace{0.25em}
+\textbf{jasmines-metagross} passed its qualifier cleanly (100\%, zero deadline misses) and is accepted, but has
+not yet been scheduled by the league: zero matches to date. It carries no rating, good or bad, until it plays.\par
+\vspace{0.25em}
+\textbf{Representative entry requested: jasmines-metagross (submission \#195).} metagross and metang are the same
+search code at other move budgets. Code, paper and these slides: \texttt{github.com/mnn31/planet-wars-agent}
+(private; the organiser has read access).\par}
 \end{block}
 \end{frame}
 
