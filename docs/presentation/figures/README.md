@@ -1,18 +1,20 @@
 # Lineage figures
 
-Save the four Pokemon screenshots here with EXACTLY these names:
+Pictures used on the title slide and the twelve-entry timeline. Each is cropped to the artwork,
+with no card text, watermarks or credits left in frame. The macro `\lineagepic` sizes them by
+height so a row of mixed aspect ratios sits on one baseline, and falls back to a labelled box if a
+file is missing, so the deck always compiles.
 
-  litten.jpg      - Ash kneeling with Litten and Pikachu   -> the RHEA line, gen 1
-  incineroar.jpg  - Incineroar with the masked wrestler    -> wolfes-incineroar / masked-royal
-  metang.jpg      - Metang, teal, on the blue speed-lines  -> metang, our leading entry
-  metagross.jpg   - Mega Metagross, white with the blue X  -> metagross / jasmines-metagross
+| file | shows | used for | source |
+|---|---|---|---|
+| litten.jpg | Litten | litten (gen 1) | anime still |
+| incineroar.jpg | Incineroar | incineroar (gen 3) | anime still |
+| masked-royal.jpg | the Masked Royal with Incineroar | masked-royal (gen 5) | anime still, low resolution (250 px) |
+| metang.jpg | Metang | metang, our leading RHEA entry | anime still |
+| metagross.jpg | Metagross | metagross | TCG card art (VMAX), card furniture cropped out |
+| jasmine.jpg | Jasmine with her Steelix | jasmines-metagross | fan art by Ho Le, DeviantArt; watermark and credit cropped out |
 
-Any of .jpg, .jpeg or .png works; edit the \lineagepic calls in entry_slides.tex if
-you use a different extension.
-
-The deck COMPILES WITHOUT THESE FILES. Each missing image renders as a labelled
-placeholder box, so nothing breaks if they are absent.
-
-Note on rights: these are copyrighted anime screenshots used to illustrate an
-internal codename scheme. Fine for a competition talk; if the deck is ever
-published in IEEE proceedings, swap them for the plain names.
+Rights: all six are third-party Pokemon images used to illustrate an internal codename scheme.
+Fine for a competition talk. The Jasmine piece is a named artist's work, which is a stronger
+concern than the anime stills; if this deck is ever published in proceedings, swap all six for
+plain names.
