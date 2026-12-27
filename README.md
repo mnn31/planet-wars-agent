@@ -1,3 +1,37 @@
+# metang: a rolling-horizon evolution agent for Planet Wars RTS
+
+Runner-up in the IEEE Conference on Games 2026 Planet Wars RTS competition: 2nd of 10 teams in
+the final round robin, with an 89.3% mean win rate and no trained weights
+([official results](https://github.com/SimonLucas/planet-wars-rts/blob/main/results/spring-2026/round_robin_cog_2026_league5_metang.md)).
+By Manan Gupta (The Harker School).
+
+- [`app/src/main/kotlin/ours/RheaAgent.kt`](app/src/main/kotlin/ours/RheaAgent.kt): the agent
+- [`app/src/main/kotlin/ours/FastSim.kt`](app/src/main/kotlin/ours/FastSim.kt): the fast forward model
+- [`EXPERIMENTS.md`](EXPERIMENTS.md): the experiment log, including what failed
+- [`VERSIONS.md`](VERSIONS.md): the lineage, entry by entry
+- [`docs/presentation/entry_slides.pdf`](docs/presentation/entry_slides.pdf): six-slide summary
+
+Each submitted entry has a tag, for example `git checkout tags/metang`. Build with JDK 21:
+`./gradlew :app:shadowJar`, or use the `Dockerfile`.
+
+Commit history was rewritten before release, so some IDs differ from those in the competition
+records. The agent logic at each tag is unchanged.
+
+| Entry | Submitted commit | Commit here |
+|---|---|---|
+| `wolfes-incineroar` | `2fd1340` | `fcec264` |
+| `onix` | `39d1f88` | `2a9268b` |
+| `mega-heracross` | `dbf7d66` | `d8c22c7` |
+| `beldum` | `2b51d65` | `2d94987` |
+| `metang` | `6ac59b9` | `fe71039` |
+| `metagross` | `efaebe5` | `5f1219c` |
+| `jasmines-metagross` | `44ef48b` | `b33dcaf` |
+
+This is a fork of [SimonLucas/planet-wars-rts](https://github.com/SimonLucas/planet-wars-rts) (MIT),
+whose original README follows.
+
+---
+
 # Planet Wars RTS
 
 <img width="406" alt="image" src="https://github.com/user-attachments/assets/d70c0d2a-bd57-4795-9ec4-fb35a401f8f3" alt="QR Code" width="150" align="right"/>

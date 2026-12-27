@@ -8,8 +8,6 @@ The league was still running, and it was reset partway through this record (see 
 ## Contents
 
 - `presentation/entry_slides.tex` / `.pdf` — six-slide summary of the entries. **Start here.**
-- `paper/paper.tex` / `.pdf` — competition paper, five pages, IEEEtran. Reports the
-  diagnosis, the controlled A/B, and the independent reproduction on metang.
 - `presentation/deck.tex` / `.pdf` — longer conference talk.
 
 ## Entries
