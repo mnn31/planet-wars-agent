@@ -9,6 +9,8 @@ By Manan Gupta (The Harker School).
 - [`app/src/main/kotlin/ours/FastSim.kt`](app/src/main/kotlin/ours/FastSim.kt): the fast forward model
 - [`EXPERIMENTS.md`](EXPERIMENTS.md): the experiment log, including what failed
 - [`VERSIONS.md`](VERSIONS.md): the lineage, entry by entry
+- [`docs/paper/planning_by_pricing.pdf`](docs/paper/planning_by_pricing.pdf): the paper, *Planning by Pricing: A Novel
+  Rolling-Horizon Evolution Agent for Competitive Game AI*
 - [`docs/presentation/entry_slides.pdf`](docs/presentation/entry_slides.pdf): six-slide summary
 
 Each submitted entry has a tag, for example `git checkout tags/metang`. Build with JDK 21:
